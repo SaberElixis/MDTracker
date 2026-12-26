@@ -1,0 +1,7 @@
+* text=auto
+*.py text eol=lf
+*.md text eol=lf
+*.onnx binary
+*.ico binary
+*.png binary
+/resource/model/ocr/keys.txt -text

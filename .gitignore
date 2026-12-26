@@ -1,0 +1,27 @@
+# Runtime and personal files
+*.db
+*.db-*
+*.sqlite*
+*.csv
+*.log
+错误日志.txt
+/debug/
+# Local development
+.venv/
+venv/
+.idea/
+.vscode/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+# Generated builds
+/build/
+/dist/
+*.spec
+*.exe
+*.zip
+Thumbs.db
+.DS_Store
+
+战绩目录.txt
