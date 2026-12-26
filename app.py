@@ -4,6 +4,7 @@ from datetime import date, timedelta
 import calendar
 from periods import Period, month_shift
 import tempfile
+from contextlib import closing
 import shutil
 from version import VERSION
 import storage
@@ -1325,20 +1326,23 @@ if SELFTEST:
         dest = DATA / "自检 战绩"
         dest.mkdir()
         moved, _ = storage.migrate(DATA, records, ledger, dest)
-        if moved.session() != session or storage.configured(DATA)[0] != dest:
-            raise RuntimeError("migration failed")
-        moved.db.close()
-        with sqlite3.connect(dest / "战绩.db") as check:
+        with closing(moved.db):
+            if moved.session() != session:
+                raise RuntimeError("migration changed session statistics")
+            # Windows TEMP may use an 8.3 alias, while migrate() saves the resolved path.
+            saved, initial = storage.configured(DATA)
+            if initial or not saved.samefile(dest):
+                raise RuntimeError(f"migration path mismatch: {saved!s} vs {dest!s}")
+        with closing(sqlite3.connect(dest / "战绩.db")) as check:
             if check.execute("select coin,turn,outcome from matches").fetchall() != [
                 ("赢", "后手", "胜")
             ]:
                 raise RuntimeError("SQLite check failed")
-        check.close()
         root.destroy()
     except Exception:
-        (Path(tempfile.gettempdir()) / "MDTracker-self-test.log").write_text(
-            traceback.format_exc(), encoding="utf-8"
-        )
+        log_file = os.environ.get("MDTRACKER_SELFTEST_LOG")
+        report = Path(log_file) if log_file else Path(tempfile.gettempdir()) / "MDTracker-self-test.log"
+        report.write_text(traceback.format_exc(), encoding="utf-8")
         sys.exit(1)
     sys.exit(0)
 panel = Overlay(root, toggle, switch_panel)

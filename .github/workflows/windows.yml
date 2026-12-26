@@ -13,8 +13,8 @@ jobs:
     env:
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           architecture: x64
@@ -27,7 +27,7 @@ jobs:
         run: python build.py
       - name: Build and verify per-user setup EXE
         run: python installer/build_setup.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: 游戏王大师决斗统计助手
           path: |

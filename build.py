@@ -1,8 +1,24 @@
 from pathlib import Path
+import tempfile
 import sys, subprocess, hashlib, os, importlib.util, struct
 
 ROOT = Path(__file__).resolve().parent
 NAME = "游戏王大师决斗统计助手"
+
+
+def check_executable(exe):
+    # Windowed binaries have no stderr. Only report errors from this run.
+    with tempfile.TemporaryDirectory(prefix="mdtracker-test-") as folder:
+        report = Path(folder) / "error.log"
+        env = dict(os.environ, MDTRACKER_SELFTEST_LOG=str(report))
+        try:
+            subprocess.run([str(exe), "--self-test"], env=env, check=True, timeout=120)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if report.is_file():
+                print(report.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
+            else:
+                print("Self-test failed before a report was written.", file=sys.stderr)
+            raise
 
 
 def main():
@@ -44,7 +60,7 @@ def main():
         args.extend(["--add-data", f"{ROOT / item}:{dest}"])
     subprocess.run([*args, str(ROOT / "app.py")], check=True)
     exe = ROOT / "dist" / (NAME + ".exe")
-    subprocess.run([str(exe), "--self-test"], check=True, timeout=120)
+    check_executable(exe)
     digest = hashlib.sha256(exe.read_bytes()).hexdigest()
     (exe.parent / "SHA256SUMS.txt").write_text(
         f"{digest}  {exe.name}\n", encoding="utf-8"
