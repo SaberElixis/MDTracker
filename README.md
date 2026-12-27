@@ -12,12 +12,12 @@
 
 ## 下载和使用
 
-在 **Releases** 的 v0.3.2 中选择一个 Windows x64 文件。两种版本都包含 Python、MaaFramework 和 OCR 模型，无需手动安装这些依赖。
+在 [Releases 的 v0.3.2](https://github.com/SaberElixis/MDTracker/releases/tag/v0.3.2) 中选择一个 Windows x64 文件。两种版本都包含 Python、MaaFramework 和 OCR 模型，无需手动安装这些依赖。
 
 | 文件 | 使用方式 |
 | --- | --- |
 | `MDTracker-Setup-v0.3.2-x64.exe` | 中文安装向导。支持选择安装位置、开始菜单入口、可选桌面快捷方式和 Windows 卸载。 |
-| `游戏王大师决斗统计助手.exe` | 免安装单文件版，放到任意可用目录后运行。 |
+| `MDTracker-Portable-v0.3.2-x64.exe` | 免安装单文件版，放到任意可用目录后运行。 |
 
 1. 安装版请先退出正在运行的助手，运行安装包，确认程序目录后点击「开始安装」。默认目录为 `%LOCALAPPDATA%\Programs\MDTracker`。使用「浏览」选择父目录时，安装程序会追加 `MDTracker` 子目录。可手动填写当前账户有写入权限的完整路径，例如 `D:\Apps\MDTracker`。桌面快捷方式名称包含「安装版」，方便和旧版区分。
 2. 从开始菜单打开助手，或双击免安装版 EXE，再打开 Steam 版 Master Duel。点击主窗口或悬浮框上的「开始识别」。首次启动需要解压运行库，首次识别还要加载 OCR 模型。建议在开始匹配前等到界面显示「窗口捕获」或「前台截图」。

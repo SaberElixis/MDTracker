@@ -8,7 +8,7 @@
 
 ### 下载与升级
 
-下载 **MDTracker-Setup-v0.3.2-x64.exe** 安装，或选择 **游戏王大师决斗统计助手.exe** 直接运行。两者无需另装 Python 或下载识别模型。程序未签名，可使用 **SHA256SUMS.txt** 核对。请退出旧版再运行新版，安装版和免安装单文件版共用存储设置，默认使用 `%LOCALAPPDATA%\MDTracker\战绩.db`。安装目录默认是 `%LOCALAPPDATA%\Programs\MDTracker`。卸载保留战绩，换电脑需要手动复制数据库。文件夹版用户升级前请备份战绩库，并参照 README 迁移。
+下载 **MDTracker-Setup-v0.3.2-x64.exe** 安装，或选择 **MDTracker-Portable-v0.3.2-x64.exe** 直接运行。两者无需另装 Python 或下载识别模型。程序未签名，可使用 **SHA256SUMS.txt** 核对。请退出旧版再运行新版，安装版和免安装单文件版共用存储设置，默认使用 `%LOCALAPPDATA%\MDTracker\战绩.db`。安装目录默认是 `%LOCALAPPDATA%\Programs\MDTracker`。卸载保留战绩，换电脑需要手动复制数据库。文件夹版用户升级前请备份战绩库，并参照 README 迁移。
 
 每次启动默认关闭识别。开始匹配前点击「开始识别」。切换窗口只控制悬浮框显示，如需停止自动截图请点击「暂停识别」。CSV 导出保留全部历史。
 
