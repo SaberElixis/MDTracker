@@ -9,7 +9,7 @@ import shutil
 from version import VERSION
 import storage
 from ledger import PENDING, SessionStats
-from overlay import Overlay
+from overlay import Overlay, rate_counts
 import logging
 from logging.handlers import RotatingFileHandler
 
@@ -888,7 +888,7 @@ def overview():
         text(c, x + width / 2, 28, name + (" ▾" if i == 4 else ""),
              12, MINT if selected else LINK, True, "center")
         hit(c, x, 14, width, 28, pick_dates if i == 4 else lambda v=name: change_scope(Period(v)))
-    total, w, l, d, coins, heads, first, fw, last, lw, fd, ld = summary
+    _, w, l, d, coins, heads, _, fw, _, lw, fd, ld = summary
     n = w + l + d
     x = int(mw * 0.207)
     y = (ph + 20) // 2
@@ -910,16 +910,17 @@ def overview():
     text(c, x, ph - 24, f"{w} 胜   {l} 负   {d} 平", 13, LINK, True, "center")
     left = int(mw * 0.415)
     line(c, left - 18, 62, left - 18, ph - 27)
-    for i, (title, num, den, col) in enumerate(
+    for i, (title, num, den, unit, col) in enumerate(
         [
-            ("硬币胜率", heads, coins, GOLD),
-            (f"先手 {first} 局", fw, fd, BLUE),
-            (f"后手 {last} 局", lw, ld, VIOLET),
+            ("硬币胜率", heads, coins, "次", GOLD),
+            ("先手胜率", fw, fd, "局", BLUE),
+            ("后手胜率", lw, ld, "局", VIOLET),
         ]
     ):
         y = 69 + i * ((ph - 129) // 2)
         text(c, left + 4, y, title, 14, LINK, True)
-        text(c, left + 105, y, f"{num} / {den}", 13, MUTED, latin=True)
+        amount = rate_counts(num, den, unit, compact=den >= 1000 or mw < 500)
+        text(c, (left + mw - 42) // 2, y, amount, 13, MUTED, anchor="center")
         text(
             c, mw - 25, y, f"{num / den:.1%}" if den else "—", 19, col, True, "e", True
         )
@@ -1314,7 +1315,11 @@ if SELFTEST:
         floating.draw(session, True, "待机", "", "")
         labels = {floating.cv.itemcget(i, "text") for i in floating.cv.find_all()
                   if floating.cv.type(i) == "text"}
-        if not {"100.0%", "赢 1 / 共 1 次", "先手胜率", "后手胜率", "胜", "负"} <= labels:
+        expected = {"100.0%", "赢 1 / 共 1 次", "先手胜率", "后手胜率", "赢 0 / 共 0 局", "赢 1 / 共 1 局"}
+        overview_labels = {main.itemcget(i, "text") for i in main.find_all() if main.type(i) == "text"}
+        if not expected <= overview_labels:
+            raise RuntimeError("overview counters missing")
+        if not (expected | {"胜", "负"}) <= labels:
             raise RuntimeError("overlay counters missing")
         floating.win.destroy()
         change_scope(Period("昨天"))

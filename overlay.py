@@ -5,6 +5,17 @@ from ctypes import wintypes as wt, byref
 from engine import user, foreground_game
 
 
+def rate_counts(wins, total, unit, *, compact=False):
+    if compact:
+        if total >= 1000:
+            return f"{wins}/{total}"
+        if total >= 100:
+            return f"赢{wins}/{total}{unit}"
+        if total >= 10:
+            return f"赢{wins}/共{total}{unit}"
+    return f"赢 {wins} / 共 {total} {unit}"
+
+
 class Overlay:
     WIDTH = 252
     HEIGHT = 210
@@ -121,7 +132,7 @@ class Overlay:
         gray = "#9aafc6"
         c.create_rectangle(0, 0, self.WIDTH, 35, outline="", fill="#182b40")
         txt(11, 17, "⠿  本次运行", 13, "#eef6ff", True)
-        txt(94, 17, f"{counts.total} 局", 12, gray)
+        txt(109, 17, f"{counts.total} 局", 12 if counts.total < 1000 else 10, gray, False, "center")
         txt(
             175,
             17,
@@ -147,16 +158,16 @@ class Overlay:
             txt(x, y + 25, str(value), 21 if value < 1000 else 16, color, True, "center")
 
         card(42, 115, "#192b42", "#2b4561")
-        for x, title, rate, amount, tint in [
-            (53, "硬币胜率", counts.coin_rate,
-             f"赢 {counts.coin_wins} / 共 {counts.coin_total} 次", "#ffce79"),
-            (134, "先手胜率", counts.first_rate, f"{counts.first} 局", "#8dc6ff"),
-            (207, "后手胜率", counts.second_rate, f"{counts.second} 局", "#c7b0ff"),
+        for x, title, rate, wins, total, unit, tint in [
+            (48, "硬币胜率", counts.coin_rate, counts.coin_wins, counts.coin_total, "次", "#ffce79"),
+            (126, "先手胜率", counts.first_rate, counts.first_wins, counts.first_settled, "局", "#8dc6ff"),
+            (204, "后手胜率", counts.second_rate, counts.second_wins, counts.second_settled, "局", "#c7b0ff"),
         ]:
             txt(x, 56, title, 12, "#c2d3e8", False, "center")
             txt(x, 78, rate, 16 if len(rate) > 5 else 18, tint, True, "center")
-            txt(x, 101, amount, 12 if len(amount) < 11 else 10, gray, False, "center")
-        for x in (97, 170):
+            amount = rate_counts(wins, total, unit, compact=True)
+            txt(x, 101, amount, 11 if total < 10000 else 10, "#b6cade", False, "center")
+        for x in (87, 165):
             c.create_line(x, 54, x, 103, fill="#344b65")
 
         card(122, 180, "#142b35", "#264551")

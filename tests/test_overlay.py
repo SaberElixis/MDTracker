@@ -61,6 +61,37 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(bool(self.hud.win.winfo_viewable()), expected)
         self.assertEqual(bool(engine.user.IsWindowVisible(self.hud.hwnd)), expected)
 
+    def test_rates_show_wins_and_settled_counts(self):
+        stats = SessionStats(total=6, first=3, second=3, wins=3, losses=1, draws=1,
+                             pending=1, coin_wins=4, coin_total=6, first_wins=1,
+                             first_settled=2, second_wins=2, second_settled=3)
+        self.hud.draw(stats, False, "对局中", "赢", "先手")
+        c = self.hud.cv
+        rows = {}
+        for item in c.find_all():
+            if c.type(item) == "text":
+                x, y = c.coords(item)
+                if 42 < y < 115:
+                    rows.setdefault(x, []).append(c.itemcget(item, "text"))
+        self.assertEqual(list(rows.values()), [
+            ["硬币胜率", "66.7%", "赢 4 / 共 6 次"],
+            ["先手胜率", "50.0%", "赢 1 / 共 2 局"],
+            ["后手胜率", "66.7%", "赢 2 / 共 3 局"],
+        ])
+
+    def test_count_labels_fit_their_columns(self):
+        c = self.hud.cv
+        for n in (0, 9, 99, 999, 9999, 99999):
+            stats = SessionStats(coin_wins=n, coin_total=n, first_wins=n,
+                                 first_settled=n, second_wins=n, second_settled=n)
+            self.hud.draw(stats, True, "待机", "", "")
+            labels = [i for i in c.find_all() if c.type(i) == "text" and c.coords(i)[1] == 101]
+            self.assertEqual(len(labels), 3)
+            for i in labels:
+                left, _, right, _ = c.bbox(i)
+                x = c.coords(i)[0]
+                self.assertTrue(x - 39 < left < right < x + 39, c.itemcget(i, "text"))
+
     def test_switch_and_restore(self):
         self.sync(None, False)
         self.sync(self.target, True)
