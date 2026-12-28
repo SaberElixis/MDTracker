@@ -62,6 +62,19 @@ def rss():
     return m.rss / 1048576
 
 
+def confirm_coin_hint(small):
+    """Cheap gate only. The full-size face matcher must still confirm the toss."""
+    core = small[84:96, 154:166]
+    b, g, r = core.mean(axis=(0, 1))
+    if not ((r > 150 and r - b > 40 and g > 105)
+            or (min(b, g, r) > 145 and 25 < core.std() < 66)
+            or (max(b, g, r) < 80 and core.std() < 35)):
+        return False
+    # Bright rim on both sides, even when the surrounding vortex is faint.
+    strip = small[79:101, 136:184].min(axis=2)
+    return (strip[:, :16] > 142).sum() >= 25 and (strip[:, -16:] > 142).sum() >= 25
+
+
 @dataclass
 class Scan:
     phase: str = "等待匹配"
@@ -80,6 +93,12 @@ class Scan:
     method: str = ""
     score: float = 0.0
     checked: bool = False
+    last_prompt_retry: float = -100
+    last_title_retry: float = -100
+    title_on: bool = False
+    trace: str = ""
+    last_step: float = -100
+    gap: float = 0
 
     def interval(self, now):
         if now < self.retry_until:
@@ -96,13 +115,17 @@ class Scan:
         if state.started is not None and now - state.started > 5400:
             state.clear()
             self.phase = "等待匹配"
-        from result import shape
+        from result import shape, title_band, title_plane
 
+        self.gap = now - self.last_step if self.last_step >= 0 else 0
+        self.last_step = now
+        self.trace = ""
         self.method = ""
         self.checked = False
         small = cv2.resize(frame, (320, 180))
         # This runs independently of both the white-pixel gate and OCR cooldown.
-        glyph, self.score = shape(small)
+        mono = title_plane(small)
+        glyph, self.score = shape(mono)
         if glyph and self.score >= 0.48:
             repeated = glyph == self.candidate and now - self.candidate_time < 1.3
             self.candidate, self.candidate_time = glyph, now
@@ -120,13 +143,19 @@ class Scan:
         purple = ((b - g > 34) & (b - r > 4)).mean()
         dark = (np.maximum(np.maximum(b, g), r) < 110).mean()
         vortex = purple > 0.15 and dark > 0.16
-        banner = white > 0.036 or self.score >= 0.45
+        coin_hint = not state.coin and confirm_coin_hint(small)
+        # Bright effects can keep the old white-pixel gate high for minutes.
+        # Track title geometry separately so its leading edge skips OCR cooldown.
+        plausible = self.score >= 0.44 or title_band(mono)
+        title_edge = plausible and not self.title_on
+        self.title_on = plausible
+        banner = white > 0.036 or plausible
         banner_started = banner and not self.banner_on
         self.banner_on = banner
         gray = cv2.cvtColor(small[98:145, 49:271], cv2.COLOR_BGR2GRAY)
         prompt = gray > 147
         center = gray[9:37, 60:162]
-        text_hint = (center < 90).mean() > 0.68 and (center > 145).sum() > 15
+        text_hint = (center < 90).mean() > 0.60 and (center > 105).sum() > 10
         changed = (
             self.last_small is None or cv2.absdiff(self.last_small, tiny).mean() > 4
         )
@@ -140,15 +169,15 @@ class Scan:
         ):
             self.fast_until = now + 4
             self.burst_ready = now + 14
-        if self.phase == "选择顺序" and now >= self.fast_until:
-            self.phase = "对局中"
+        if self.phase in ("选择顺序", "核对硬币") and now >= self.fast_until:
+            self.phase = "对局中" if state.started is not None else "等待匹配"
         if self.phase == "结算完成" and not banner and now - state.last_end > 3:
             self.phase = "等待匹配"
         # A held result stays latched, even when its background is animated.
         if state.latched and not vortex:
             if banner:
                 state.absent_since = None
-                if not text_hint:
+                if not text_hint and not coin_hint:
                     return
             elif state.absent_since is None:
                 state.absent_since = now
@@ -157,23 +186,24 @@ class Scan:
         fast = now < self.fast_until
         age = now - self.last_read
         confirm_face = state.count == 1 and not state.coin
-        opening = fast or intro or (vortex and age > 1.4)
+        opening = fast or intro or coin_hint or (vortex and (age > 1.4 or (new_text and text_hint)))
         # A brief prompt or newly visible title bypasses the periodic OCR timer.
         if (
-            (banner_started or self.score >= 0.45)
+            (title_edge or self.score >= 0.45)
             and now - self.last_retry >= 3
             and not vortex
         ):
             self.retry_until = now + 0.67
             self.last_retry = now
         retry = now < self.retry_until
-        title = banner and (banner_started or now - self.last_banner > 1.2 or retry)
-        prompt_changed = new_text and text_hint and (not state.order or vortex)
+        title = banner and (title_edge or banner_started or now - self.last_banner > 1.2 or retry)
+        late_coin = state.order and not state.coin_from_text and now - state.last_order <= 4
+        prompt_changed = new_text and text_hint and (not state.order or vortex or late_coin)
         fallback = age >= 14 and changed
         if not (opening or title or prompt_changed or fallback or confirm_face):
             return
         if not (
-            retry or changed or new_text or confirm_face or banner_started or age >= 14
+            retry or changed or new_text or confirm_face or banner_started or title_edge or age >= 14
         ):
             return
         if banner:
@@ -182,10 +212,12 @@ class Scan:
         self.last_prompt = prompt
         self.last_read = now
         check_coin = bool(
-            vortex and (not state.coin or (intro and now - state.last_order > 12))
+            (vortex or coin_hint or confirm_face or (purple > 0.07 and dark > 0.24))
+            and (not state.coin or (intro and now - state.last_order > 12))
         )
         # The second coin check needs no text inference on identical frames.
-        if confirm_face and not changed and not new_text:
+        if ((confirm_face and not changed and not new_text and not plausible)
+                or (coin_hint and not vortex and not text_hint and not title and not fallback)):
             im = (
                 frame
                 if frame.shape[:2] == (720, 1280)
@@ -198,24 +230,45 @@ class Scan:
         coin, order, result, face = ev
         if result:
             self.method = "OCR"
-        elif retry and title and not banner_started and not vortex and self.checked:
+        elif title and self.checked and (
+            title_edge or (plausible and now - self.last_title_retry >= 0.6)
+            or (banner_started and state.started is not None and not vortex
+                and now - self.last_title_retry >= 2)
+        ):
+            # The user may dismiss the result before the next capture.
+            self.last_title_retry = now
             result = v.retry_title(frame)
+            self.trace = "title-retry"
             if result:
                 self.method = "局部OCR"
-            self.retry_until = 0
-        if not (opening or text_hint or confirm_face):
-            coin = order = face = ""
+        if not result and self.checked and not coin and not order and not face and text_hint and (
+            opening or prompt_changed
+        ) and (not state.order or late_coin or vortex) and now - self.last_prompt_retry >= 0.55:
+            self.last_prompt_retry = now
+            coin, order = v.retry_prompt(frame)
+            self.trace = "prompt-retry"
+        if not (opening or text_hint or confirm_face or late_coin or (fallback and coin)):
+            coin = order = ""
+        if not check_coin:
+            face = ""
+        if face or coin or order:
+            self.trace = f"{self.trace} face={face} coin={coin} order={order}"
         if state.order and not coin and not vortex:
             order = ""
         row = state.feed((coin, order, result, face), now)
         if result:
             self.phase = "结算完成"
             self.fast_until = self.retry_until = 0
+        elif state.order and not state.coin and now - state.last_order <= 4:
+            self.phase = "核对硬币"
+            self.fast_until = state.last_order + 4
         elif state.order:
             self.phase = "对局中"
             self.fast_until = 0
         elif coin or face:
             if self.phase != "选择顺序":
+                self.fast_until = now + (14 if state.coin else 2)
+            elif state.coin and state.started == now:
                 self.fast_until = now + 14
             self.phase = "选择顺序"
         return row

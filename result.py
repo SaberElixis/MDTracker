@@ -19,9 +19,9 @@ def kernels():
             * 255
         )
         for width in (
-            [74, 84, 90, 96, 102, 111, 120, 130, 144]
+            [54, 63, 74, 84, 90, 96, 102, 111, 120, 130, 144]
             if num == 7
-            else [150, 166, 182, 196, 208, 218, 225, 231, 240, 252, 270]
+            else [125, 138, 150, 166, 182, 196, 208, 218, 225, 231, 240, 252, 270]
         ):
             # Compare against a narrow central search region at each expected scale.
             for aspect in [3.7, 4.6] if num == 7 else [5.9, 6.7]:
@@ -31,17 +31,40 @@ def kernels():
     return bank
 
 
-def shape(small):
+def title_plane(small):
     mono = small.min(axis=2)
+    peak = int(mono[49:123, 24:296].max())
+    if 80 <= peak < 185:
+        # During a fade the whole title can be below the white-pixel threshold.
+        mono = cv2.convertScaleAbs(mono, alpha=225 / peak)
+    return mono
+
+
+def title_band(mono):
+    """Detect rows of large, centered bright letters even over a bright board."""
+    band = mono[49:122, 40:280]
+    # Require thickness and horizontal extent, rather than whole-frame whiteness.
+    white = band > 162
+    rows = white.sum(axis=1)
+    if np.count_nonzero(rows >= 22) < 9:
+        return False
+    middle = white[:, 48:192]
+    return (np.count_nonzero(middle.sum(axis=0) >= 8) >= 45
+            and np.count_nonzero(middle[:, :72]) >= 140
+            and np.count_nonzero(middle[:, 72:]) >= 140)
+
+
+def shape(small):
+    mono = title_plane(small) if small.ndim == 3 else small
     band = mono[49:123, 24:296]
     # Even a faded title has to span several rows with bright, neutral lettering.
-    if (band > 138).sum() < 260 or band.std() < 14:
+    if (band > 112).sum() < 240 or band.std() < 14:
         return "", 0.0
     best = {"胜": 0.0, "负": 0.0}
     for label, t in kernels():
         h, w = t.shape
         x = (320 - w) // 2
-        roi = mono[60 - h // 5 : 110 + h // 5, x - 12 : x + w + 12]
+        roi = mono[48:124, x - 12 : x + w + 12]
         score = cv2.minMaxLoc(cv2.matchTemplate(roi, t, cv2.TM_CCOEFF_NORMED))[1]
         best[label] = max(best[label], score)
     winner = max(best, key=best.get)
@@ -75,9 +98,9 @@ def read_title(items):
                 if re.fullmatch(r"V[I1L]C[T7][O0D]R[YV]|胜利|勝利|WIN|YOUWIN", token):
                     hits.add("胜")
                 if re.fullmatch(
-                    r"L[OD0]S[E3]|DEFEAT|败北|敗北|失败|失敗|YOULOSE", token
+                    r"L[OD0Q]S[E3]|DEFEAT|败北|敗北|失败|失敗|YOULOSE", token
                 ):
                     hits.add("负")
-                if token in ("DRAW", "平局"):
+                if token in ("DRAW", "平局") and abs((end + x) / 2 - 640) <= 85:
                     hits.add("平")
     return next(iter(hits)) if len(hits) == 1 else ""

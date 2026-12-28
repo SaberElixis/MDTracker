@@ -95,6 +95,8 @@ def monitor():
     scan = Scan()
     prior = None
     logged = 0
+    trace_at = 0
+    unavailable = 0
     while not stop.is_set():
         try:
             if (
@@ -186,12 +188,14 @@ def monitor():
             im, mode = v.capture()
             live.update(shots=shot_base + v.shots, status=mode)
             if im is None:
+                unavailable += 1
                 if start - logged >= 8:
                     logged = start
                     logger.info("capture unavailable %s", mode)
                 live.update(phase="等待画面")
-                rest(2.5)
+                rest(0.28 if mode == "等待有效画面" and unavailable <= 3 else 2.5)
                 continue
+            unavailable = 0
             if pause.is_set():
                 del im
                 continue
@@ -200,6 +204,13 @@ def monitor():
                 row = scan.step(v, im, state, start)
             finally:
                 del im
+            if scan.gap > 1.6 or (scan.trace and start - trace_at >= 1.0):
+                trace_at = start
+                logger.info("probe key=%s gap=%.2f title=%.2f ocr=%s %s",
+                            serial, scan.gap, scan.score, scan.checked, scan.trace)
+            if prior and state.serial != serial and not row:
+                logger.warning("unsettled key=%s next=%s gap=%.2f", prior[0], state.serial, scan.gap)
+                prior = None
             if row:
                 events.put(("match", (serial, *row)))
                 prior = None

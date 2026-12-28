@@ -36,12 +36,23 @@ def parse(items):
         if not s:
             continue
         if 180 < y + h / 2 < 600 and x + w > 285 and x < 995 and h >= 13:
-            lines.append(s)
+            lines.append((y + h / 2, x, h, s))
     result = read_title(items)
+    # Join only boxes sharing a baseline. A split "对手" changes who won the toss.
+    grouped = []
+    for y, x, h, word in sorted(lines):
+        if not grouped or abs(y - grouped[-1][0]) > 0.52 * h:
+            grouped.append((y, []))
+        grouped[-1][1].append((x, word))
+    lines = ["".join(s for _, s in sorted(row)) for _, row in grouped]
     text = "".join(lines)
     f = r"先[攻手]|FIRST"
     b = r"后[攻手]|SECOND"
     opp = r"对[方手]|OPPONENT|相手"
+    choosing = re.search(r"正在选|正在决|选择|SELECTING|CHOOSING|DECIDING|CHOOSE", text)
+    # One option may be clipped during the fade. Require explicit attribution.
+    if choosing and re.search(opp, text) and re.search(f + "|" + b, text):
+        return "输", "", result
     if re.search(f, text) and re.search(b, text):
         if re.search(opp, text):
             coin = "输"
@@ -53,7 +64,7 @@ def parse(items):
                 if not re.search(token, s) or len(s) > 36:
                     continue
                 if re.search(
-                    "请选择|正在选择|SELECTING|CHOOSE|GOFIRSTOR|是否|决定权|WHETHER|FIRSTTURN|SECONDTURN",
+                    "请选择|正在选择|SELECTING|CHOOSING|CHOOSE|GOFIRSTOR|是否|决定权|WHETHER|FIRSTTURN|SECONDTURN",
                     s,
                 ):
                     continue
@@ -95,7 +106,8 @@ class Vision:
             raw = cv2.imdecode(
                 np.fromfile(root / "resource" / (name + "Coin.png"), np.uint8), 0
             )
-            for size in (140, 150, 160, 170, 180, 190, 200, 210, 220, 230, 240):
+            # Half-resolution matching keeps the larger coin scales inexpensive.
+            for size in range(70, 161, 5):
                 self.templates.append((cv2.resize(raw, (size, size)), label))
         self.live = None
         self.hwnd = None
@@ -143,6 +155,14 @@ class Vision:
         coin, order, result = parse(items)
         return (coin, order, result, face), items
 
+    def retry_prompt(self, im):
+        # The normal overview OCR downsamples small prompt text. Re-read just
+        # the original prompt band, never a fresh screenshot.
+        h, w = im.shape[:2]
+        band = im[round(h * 0.54):round(h * 0.79), round(w * 0.12):round(w * 0.88)]
+        roi = cv2.resize(band, (972, 180))
+        return parse(self.ocr_region(roi, 154, 389, 1.0))[:2]
+
     def retry_title(self, im):
         # Retry on a contrast-normalized crop only when a title seems present.
         if im.shape[:2] != (720, 1280):
@@ -153,13 +173,31 @@ class Vision:
         return read_title(self.ocr_region(roi, 60, 170, 1.0))
 
     def coin_face(self, im):
-        center = cv2.cvtColor(im[210:510, 490:790], cv2.COLOR_BGR2GRAY)
+        center = cv2.resize(cv2.cvtColor(im[180:540, 460:820], cv2.COLOR_BGR2GRAY),
+                            (180, 180), interpolation=cv2.INTER_AREA)
         scores = {}
+        best = {}
         for tmp, label in self.templates:
-            val = cv2.matchTemplate(center, tmp, cv2.TM_CCOEFF_NORMED).max()
-            scores[label] = max(val, scores.get(label, 0))
+            margin = max(0, (180 - len(tmp)) // 2 - 24)
+            region = center[margin:180-margin, margin:180-margin]
+            val = cv2.minMaxLoc(cv2.matchTemplate(region, tmp, cv2.TM_CCOEFF_NORMED))[1]
+            if val > scores.get(label, -2):
+                scores[label] = val
+                best[label] = tmp
         face = max(scores, key=scores.get)
+        if abs(scores["赢"] - scores["输"]) < 0.07:
+            return ""
         if scores[face] < 0.61:
+            if scores[face] <= 0.40:
+                return ""
+            # Ignore the animated background if the coin itself is a strong match.
+            tmp = best[face]
+            d = len(tmp)
+            mask = cv2.circle(np.zeros_like(tmp), (d // 2, d // 2), round(d * 0.34), 255, -1)
+            corr = cv2.matchTemplate(center, tmp, cv2.TM_CCOEFF_NORMED, mask=mask)
+            corr[~np.isfinite(corr)] = 0
+            if cv2.minMaxLoc(corr)[1] >= 0.70:
+                return face
             # Different particle effects around the same coin reduce correlation.
             core = im[334:386, 614:666].astype(float)
             b, g, r = core.mean(axis=(0, 1))
@@ -173,8 +211,6 @@ class Vision:
                 and ((face == "赢" and gold) or (face == "输" and dark))
             ):
                 face = ""
-        if abs(scores["赢"] - scores["输"]) < 0.07:
-            face = ""
         return face
 
     def ocr(self, im):
@@ -211,6 +247,7 @@ class Round:
         self.started = None
         self.last_order = -100
         self.coin_from_text = False
+        self.face_time = -100
 
     def feed(self, event, now):
         coin, order, result, face = event
@@ -223,7 +260,9 @@ class Round:
             self.clear()
             self.latched = True
             return row
-        self.count = self.count + 1 if face and face == self.face else int(bool(face))
+        same = face and face == self.face and now - self.face_time < 1.25
+        self.count = self.count + 1 if same else int(bool(face))
+        self.face_time = now
         self.face = face
         confirmed = bool(coin)
         if not coin and self.count >= 2 and not self.coin_from_text:
@@ -233,7 +272,10 @@ class Round:
                 not self.order and self.started is not None and now - self.started > 35
             ):
                 self.clear()
-            if not self.order:
+            # Complete a partial opening, or replace a face with a stronger prompt.
+            late = (self.order and now - self.last_order <= 4
+                    and (not self.coin or (confirmed and not self.coin_from_text)))
+            if not self.order or late:
                 self.coin = coin
                 self.coin_from_text = confirmed
         if order and not coin and self.started is not None and now - self.started > 40:
