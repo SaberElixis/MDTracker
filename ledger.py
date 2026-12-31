@@ -76,6 +76,26 @@ class Ledger:
             self.keys[serial] = key
         return key
 
+    def cancel_opening(self, serial, reason):
+        """Archive only this worker's unedited provisional row, atomically."""
+        key = self.keys.get(serial)
+        if key is None or serial in self.manual:
+            return False
+        with self.db:
+            self.db.execute("""create table if not exists cancelled_openings(
+                stamp text, coin text, turn text, reason text)""")
+            archived = self.db.execute(
+                """insert into cancelled_openings
+                   select stamp,coin,turn,? from matches join active_session using(id)
+                   where id=? and outcome=?""", (reason, key, PENDING))
+            if archived.rowcount != 1:
+                return False
+            self.db.execute("delete from matches where id=? and outcome=?", (key, PENDING))
+            self.db.execute("delete from active_session where id=?", (key,))
+        del self.keys[serial]
+        self.manual.add(serial)
+        return True
+
     def change(self, key, values=None):
         with self.db:
             if values is None:

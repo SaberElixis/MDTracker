@@ -1,6 +1,7 @@
 """Bounded, synchronous scheduling. No frame queue, no disk screenshots."""
 
 import ctypes, re
+from collections import deque
 from ctypes import wintypes as wt
 from dataclasses import dataclass
 
@@ -8,6 +9,48 @@ user = ctypes.windll.user32
 
 
 user.GetForegroundWindow.restype = wt.HWND
+
+
+class GameClick:
+    """Only foreground game clicks can wake the scanner. No global input hooks."""
+    def __init__(self):
+        self.target = None
+        self.down = False
+        self.pending = deque(maxlen=4)
+        self.gear_flow = None
+        self.gear_at = -100
+
+    def check(self, now):
+        target = self.target
+        if not target or user.GetForegroundWindow() != target[0]:
+            self.down = False
+            return False
+        hwnd, flow = target
+        pressed = bool(user.GetAsyncKeyState(1) & 0x8000)
+        edge, self.down = pressed and not self.down, pressed
+        if not edge:
+            return False
+        pt, rect = wt.POINT(), wt.RECT()
+        if not (user.GetCursorPos(ctypes.byref(pt))
+                and user.ScreenToClient(hwnd, ctypes.byref(pt))
+                and user.GetClientRect(hwnd, ctypes.byref(rect))
+                and 0 <= pt.x < rect.right and 0 <= pt.y < rect.bottom):
+            return False
+        x, y = pt.x * 1280 / rect.right, pt.y * 720 / rect.bottom
+        if y < 116 and (x < 165 or x > 1115):
+            self.gear_flow, self.gear_at = flow, now
+        elif now > flow.menu_until and not (flow is self.gear_flow and now - self.gear_at < 6):
+            return False
+        self.pending.append((flow, x, y, now))
+        return True
+
+    def consume(self, flow, now):
+        # A confirmation can be clicked while the worker is still reading its
+        # text. Apply the click after that frame, and never to another match.
+        while self.pending:
+            owner, x, y, when = self.pending.popleft()
+            if owner is flow and 0 <= now - when <= 1.5:
+                flow.click(x, y, when)
 
 
 def is_game_window(hwnd):
@@ -99,8 +142,12 @@ class Scan:
     trace: str = ""
     last_step: float = -100
     gap: float = 0
+    quick_until: float = -100
+    cancelled: str = ""
 
     def interval(self, now):
+        if now < self.quick_until:
+            return 0.135
         if now < self.retry_until:
             return 0.24
         if now < self.fast_until:
@@ -120,6 +167,13 @@ class Scan:
         self.gap = now - self.last_step if self.last_step >= 0 else 0
         self.last_step = now
         self.trace = ""
+        self.cancelled = ""
+        flow = state.flow
+        self.quick_until = flow.quick_until
+        active = state.started is not None
+        duration = now - state.started if active else 0
+        probe = active and flow.needs_read(now, duration)
+        quick = now < self.quick_until
         self.method = ""
         self.checked = False
         small = cv2.resize(frame, (320, 180))
@@ -131,7 +185,7 @@ class Scan:
             self.candidate, self.candidate_time = glyph, now
             if self.score >= 0.63 or (repeated and self.score >= 0.53):
                 self.phase = "结算完成"
-                self.fast_until = self.retry_until = 0
+                self.fast_until = self.retry_until = self.quick_until = 0
                 if state.latched:
                     state.absent_since = None
                     return
@@ -171,7 +225,7 @@ class Scan:
             self.burst_ready = now + 14
         if self.phase in ("选择顺序", "核对硬币") and now >= self.fast_until:
             self.phase = "对局中" if state.started is not None else "等待匹配"
-        if self.phase == "结算完成" and not banner and now - state.last_end > 3:
+        if self.phase in ("结算完成", "开局已取消") and not banner and now - state.last_end > 3:
             self.phase = "等待匹配"
         # A held result stays latched, even when its background is animated.
         if state.latched and not vortex:
@@ -200,10 +254,13 @@ class Scan:
         late_coin = state.order and not state.coin_from_text and now - state.last_order <= 4
         prompt_changed = new_text and text_hint and (not state.order or vortex or late_coin)
         fallback = age >= 14 and changed
-        if not (opening or title or prompt_changed or fallback or confirm_face):
+        if not (probe or opening or title or prompt_changed or fallback or confirm_face):
+            return
+        # The fast path prioritizes title shape. Don't queue consecutive OCR jobs.
+        if quick and not probe and not title_edge and age < 0.4:
             return
         if not (
-            retry or changed or new_text or confirm_face or banner_started or title_edge or age >= 14
+            probe or retry or changed or new_text or confirm_face or banner_started or title_edge or age >= 14
         ):
             return
         if banner:
@@ -216,7 +273,8 @@ class Scan:
             and (not state.coin or (intro and now - state.last_order > 12))
         )
         # The second coin check needs no text inference on identical frames.
-        if ((confirm_face and not changed and not new_text and not plausible)
+        items = []
+        if not probe and ((confirm_face and not changed and not new_text and not plausible)
                 or (coin_hint and not vortex and not text_hint and not title and not fallback)):
             im = (
                 frame
@@ -226,13 +284,38 @@ class Scan:
             ev = ("", "", "", v.coin_face(im))
         else:
             self.checked = True
-            ev, _ = v.detect(frame, coin_check=check_coin)
+            ev, items = v.detect(frame, coin_check=check_coin, scene=probe)
+            if probe:
+                flow.last_probe = now
         coin, order, result, face = ev
+        scene = flow.observe(items, now, duration) if active and items and not result else ""
+        if probe and not items:
+            flow.lobby_at = None
+        self.quick_until = flow.quick_until
+        if scene in ("cancel", "surrender", "lobby", "error", "menu"):
+            self.trace = "scene=" + scene
+            if scene == "surrender":
+                self.method = "确认投降后返回"
+                self.phase = "结算完成"
+                self.fast_until = self.retry_until = self.quick_until = 0
+                return state.feed(("", "", "负", ""), now)
+            if scene == "cancel":
+                self.cancelled = "加载失败后返回" if flow.error else "开局退回"
+                state.clear()
+                state.latched = True
+                state.last_end = now
+                state.absent_since = None
+                self.phase = "开局已取消"
+                self.fast_until = self.retry_until = self.quick_until = 0
+                return
+            if scene == "error":
+                self.phase = "等待重连"
+            return
         if result:
             self.method = "OCR"
         elif title and self.checked and (
             title_edge or (plausible and now - self.last_title_retry >= 0.6)
-            or (banner_started and state.started is not None and not vortex
+            or (banner_started and active and not vortex and not quick
                 and now - self.last_title_retry >= 2)
         ):
             # The user may dismiss the result before the next capture.
@@ -241,9 +324,9 @@ class Scan:
             self.trace = "title-retry"
             if result:
                 self.method = "局部OCR"
-        if not result and self.checked and not coin and not order and not face and text_hint and (
+        if not result and not quick and self.checked and not coin and not order and not face and text_hint and (
             opening or prompt_changed
-        ) and (not state.order or late_coin or vortex) and now - self.last_prompt_retry >= 0.55:
+        ) and (not state.order or late_coin or intro) and now - self.last_prompt_retry >= (0.55 if fast else 1.6):
             self.last_prompt_retry = now
             coin, order = v.retry_prompt(frame)
             self.trace = "prompt-retry"
@@ -258,7 +341,7 @@ class Scan:
         row = state.feed((coin, order, result, face), now)
         if result:
             self.phase = "结算完成"
-            self.fast_until = self.retry_until = 0
+            self.fast_until = self.retry_until = self.quick_until = 0
         elif state.order and not state.coin and now - state.last_order <= 4:
             self.phase = "核对硬币"
             self.fast_until = state.last_order + 4

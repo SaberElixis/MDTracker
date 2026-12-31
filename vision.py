@@ -1,5 +1,6 @@
 import re, ctypes
 from result import read_title
+from transitions import Transition, surrender_result
 from pathlib import Path
 import numpy as np
 import cv2
@@ -147,12 +148,15 @@ class Vision:
         self.retry = 0
         return im, "前台截图" if self.foreground else "窗口捕获"
 
-    def detect(self, im, coin_check=True):
+    def detect(self, im, coin_check=True, *, scene=False):
         if im.shape[:2] != (720, 1280):
             im = cv2.resize(im, (1280, 720))
         face = self.coin_face(im) if coin_check else ""
-        items = self.ocr(im)
+        # A scene read includes lobby controls and LP indicators near the edges.
+        items = (self.ocr_region(cv2.resize(im, (768, 432)), 0, 0, 0.6)
+                 if scene else self.ocr(im))
         coin, order, result = parse(items)
+        result = result or surrender_result(items)
         return (coin, order, result, face), items
 
     def retry_prompt(self, im):
@@ -170,7 +174,8 @@ class Vision:
         gray = cv2.cvtColor(im[170:510, 60:1220], cv2.COLOR_BGR2GRAY)
         normal = cv2.normalize(gray, None, 0, 255, cv2.NORM_MINMAX)
         roi = cv2.cvtColor(normal, cv2.COLOR_GRAY2BGR)
-        return read_title(self.ocr_region(roi, 60, 170, 1.0))
+        items = self.ocr_region(roi, 60, 170, 1.0)
+        return read_title(items) or surrender_result(items)
 
     def coin_face(self, im):
         center = cv2.resize(cv2.cvtColor(im[180:540, 460:820], cv2.COLOR_BGR2GRAY),
@@ -242,6 +247,7 @@ class Round:
 
     def clear(self):
         self.serial += 1
+        self.flow = Transition()
         self.coin = self.order = self.face = ""
         self.count = 0
         self.started = None

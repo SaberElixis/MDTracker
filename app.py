@@ -27,7 +27,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from engine import game_window, Scan, rss, user
+from engine import game_window, GameClick, Scan, rss, user
 
 TITLE = "游戏王大师决斗统计助手"
 
@@ -87,6 +87,18 @@ def rest(seconds):
     wake.clear()
 
 
+clicks = GameClick()
+
+
+def watch_menu():
+    if stop.is_set():
+        return
+    active = clicks.target is not None and not pause.is_set()
+    if active and clicks.check(time.monotonic()):
+        wake.set()
+    root.after(32 if active else 200, watch_menu)
+
+
 def monitor():
     v = state = None
     hwnd = None
@@ -120,6 +132,7 @@ def monitor():
             except queue.Empty:
                 pass
             if req == "reset":
+                clicks.target = None
                 if state:
                     state.clear()
                 scan = Scan()
@@ -129,6 +142,7 @@ def monitor():
                 continue
             if not req:
                 if pause.is_set():
+                    clicks.target = None
                     if v:
                         v.live = None
                         if unloaded_at is None:
@@ -136,12 +150,14 @@ def monitor():
                     rest(5)
                     continue
                 if not hwnd or not user.IsWindow(hwnd):
+                    clicks.target = None
                     if hwnd and state is not None:
                         state.clear()
                         live.update(coin="", turn="")
                         scan = Scan()
                     hwnd = game_window()
                 if not hwnd or user.IsIconic(hwnd) or not user.IsWindowVisible(hwnd):
+                    clicks.target = None
                     if v:
                         v.live = None
                         if unloaded_at is None:
@@ -150,6 +166,14 @@ def monitor():
                         status="游戏已最小化" if hwnd else "等待游戏启动", phase="待机"
                     )
                     rest(2)
+                    continue
+                if user.IsHungAppWindow(hwnd):
+                    clicks.target = None
+                    if state and state.started is not None and not state.flow.played:
+                        state.flow.error = True
+                        state.flow.last_probe = -100
+                    live.update(status="等待游戏响应", phase="等待重连")
+                    rest(0.7)
                     continue
             unloaded_at = None
             if v is None:
@@ -185,6 +209,7 @@ def monitor():
                 v.live = None
                 v.foreground = False
             start = time.monotonic()
+            clicks.consume(state.flow, start)
             im, mode = v.capture()
             live.update(shots=shot_base + v.shots, status=mode)
             if im is None:
@@ -204,11 +229,16 @@ def monitor():
                 row = scan.step(v, im, state, start)
             finally:
                 del im
+            clicks.target = (hwnd, state.flow) if state.started is not None else None
             if scan.gap > 1.6 or (scan.trace and start - trace_at >= 1.0):
                 trace_at = start
                 logger.info("probe key=%s gap=%.2f title=%.2f ocr=%s %s",
                             serial, scan.gap, scan.score, scan.checked, scan.trace)
-            if prior and state.serial != serial and not row:
+            if scan.cancelled:
+                events.put(("cancel", (serial, scan.cancelled)))
+                logger.info("cancelled key=%s reason=%s", serial, scan.cancelled)
+                prior = None
+            elif prior and state.serial != serial and not row:
                 logger.warning("unsettled key=%s next=%s gap=%.2f", prior[0], state.serial, scan.gap)
                 prior = None
             if row:
@@ -248,7 +278,9 @@ def monitor():
             # Minimum start-to-start interval plus mandatory idle time after expensive frames.
             elapsed = time.monotonic() - start
             # Back off further if a slow machine cannot keep up with the target.
-            rest(max(0.15, min(1.5, elapsed * 0.65), scan.interval(start) - elapsed))
+            delay = (max(0.05, scan.interval(start) - elapsed) if start < scan.quick_until
+                     else max(0.15, min(1.5, elapsed * 0.65), scan.interval(start) - elapsed))
+            rest(delay)
         except Exception:
             live.update(status="识别异常，正在重试", phase="异常")
             events.put(("error", traceback.format_exc()))
@@ -1235,9 +1267,13 @@ prev = time.monotonic(), time.process_time()
 def drain():
     while not events.empty():
         kind, value = events.get()
-        if kind == "match":
+        if kind in ("match", "cancel"):
             try:
-                add(value[1:], value[0])
+                if kind == "cancel":
+                    if ledger.cancel_opening(*value):
+                        refresh()
+                else:
+                    add(value[1:], value[0])
             except sqlite3.Error:
                 logger.exception("SQLite write error")
                 live.update(status="保存失败，请检查磁盘", phase="异常")
@@ -1368,5 +1404,6 @@ follow_game()
 root.protocol("WM_DELETE_WINDOW", close)
 worker = threading.Thread(target=monitor, daemon=True)
 worker.start()
+watch_menu()
 poll()
 root.mainloop()
