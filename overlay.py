@@ -1,11 +1,14 @@
 """Compact floating session panel. Shown only over the active game, without activating the panel."""
 
 import tkinter as tk
+import i18n as ui
 from ctypes import wintypes as wt, byref
 from engine import user, foreground_game
 
 
 def rate_counts(wins, total, unit, *, compact=False):
+    if ui.english:
+        return f"{wins}/{total}" if total >= 1000 else f"{wins} / {total}"
     if compact:
         if total >= 1000:
             return f"{wins}/{total}"
@@ -29,7 +32,7 @@ class Overlay:
         self.win = tk.Toplevel(root)
         w = self.win
         w.withdraw()
-        w.title("统计助手 · 本次运行")
+        w.title(ui.tr("统计助手 · 本次运行"))
         w.overrideredirect(True)
         w.attributes("-topmost", True)
         w.attributes("-alpha", 0.95)
@@ -111,10 +114,11 @@ class Overlay:
         self.sync()
 
     def draw(self, counts, paused, phase, coin, turn):
-        stamp = (counts, paused, phase, coin, turn)
+        stamp = (ui.english, counts, paused, phase, coin, turn)
         if self.prev == stamp:
             return
         self.prev = stamp
+        self.win.title(ui.tr("统计助手 · 本次运行"))
         c = self.cv
         c.delete("all")
 
@@ -122,17 +126,17 @@ class Overlay:
             c.create_text(
                 x,
                 y,
-                text=v,
+                text=ui.tr(v),
                 fill=color,
                 anchor=anchor,
-                font=("Microsoft YaHei UI", -size, "bold" if bold else "normal"),
+                font=("Segoe UI" if ui.english else "Microsoft YaHei UI", -size, "bold" if bold else "normal"),
             )
 
         mint = "#63e6c3"
         gray = "#9aafc6"
         c.create_rectangle(0, 0, self.WIDTH, 35, outline="", fill="#182b40")
         txt(11, 17, "⠿  本次运行", 13, "#eef6ff", True)
-        txt(109, 17, f"{counts.total} 局", 12 if counts.total < 1000 else 10, gray, False, "center")
+        txt(109, 17, str(counts.total) if ui.english else f"{counts.total} 局", 12 if counts.total < 1000 else 10, gray, False, "center")
         txt(
             175,
             17,
@@ -163,7 +167,8 @@ class Overlay:
             (126, "先手胜率", counts.first_rate, counts.first_wins, counts.first_settled, "局", "#8dc6ff"),
             (204, "后手胜率", counts.second_rate, counts.second_wins, counts.second_settled, "局", "#c7b0ff"),
         ]:
-            txt(x, 56, title, 12, "#c2d3e8", False, "center")
+            short = {"先手胜率": "First", "后手胜率": "Second"}
+            txt(x, 56, short.get(title, title) if ui.english else title, 12, "#c2d3e8", False, "center")
             txt(x, 78, rate, 16 if len(rate) > 5 else 18, tint, True, "center")
             amount = rate_counts(wins, total, unit, compact=True)
             txt(x, 101, amount, 11 if total < 10000 else 10, "#b6cade", False, "center")
@@ -179,5 +184,6 @@ class Overlay:
         color = gray if paused else mint
         c.create_oval(13, 192, 19, 198, fill=color, outline="")
         txt(25, 195, label, 12, color, True)
-        status = " · ".join(x for x in (("硬币" + coin) if coin else "", turn) if x)
+        toss = ("Coin " + ui.tr(coin).lower() if ui.english else "硬币" + coin) if coin else ""
+        status = " · ".join(x for x in (toss, ui.tr(turn)) if x)
         txt(239, 195, status, 12, "#efc37c", False, "e")

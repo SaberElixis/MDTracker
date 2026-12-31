@@ -2,6 +2,8 @@ name: Build Windows EXE
 
 on:
   workflow_dispatch:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
@@ -13,8 +15,10 @@ jobs:
     env:
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           architecture: x64
@@ -27,10 +31,48 @@ jobs:
         run: python build.py
       - name: Build and verify per-user setup EXE
         run: python installer/build_setup.py
-      - uses: actions/upload-artifact@v7
+      - name: Prepare release files
+        run: |
+          $version = python -c "from version import VERSION; print('v' + VERSION)"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $version) {
+            throw 'Version and tag do not match'
+          }
+          $portable = "MDTracker-Portable-$version-x64.exe"
+          Rename-Item -LiteralPath 'dist/游戏王大师决斗统计助手.exe' -NewName $portable
+          (Get-Content dist/SHA256SUMS.txt -Raw).Replace('游戏王大师决斗统计助手.exe', $portable) |
+            Set-Content dist/SHA256SUMS.txt -Encoding utf8NoBOM -NoNewline
+          Copy-Item RELEASE_NOTES.md dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: 游戏王大师决斗统计助手
+          name: MDTracker-Windows-x64
           path: |
             dist/*.exe
             dist/SHA256SUMS.txt
+            dist/RELEASE_NOTES.md
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'SaberElixis/MDTracker'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: MDTracker-Windows-x64
+      - name: Verify both downloads and publish the tagged version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          setup="MDTracker-Setup-$tag-x64.exe"
+          portable="MDTracker-Portable-$tag-x64.exe"
+          sed -i 's/\r$//' SHA256SUMS.txt
+          sha256sum "$setup" "$portable" | diff - SHA256SUMS.txt
+          grep -Fq "$tag" RELEASE_NOTES.md
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "游戏王大师决斗统计助手 $tag · Master Duel Tracker" \
+            --notes-file RELEASE_NOTES.md "$setup" "$portable" SHA256SUMS.txt

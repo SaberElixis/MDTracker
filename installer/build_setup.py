@@ -83,8 +83,8 @@ def make_msi(exe):
     add("Icon", ("app.ico", m.Binary(str(ROOT / "assets/icon.ico"))))
     add("Upgrade", (UPGRADE, None, VERSION, None, 0, None, "OLDPRODUCTS"),
         (UPGRADE, VERSION, None, None, 2, None, "NEWERPRODUCTS"))
-    add("LaunchCondition", ("NOT NEWERPRODUCTS OR Installed", "已安装更新版本。"),
-        ("VersionNT64", "请使用 64 位 Windows。"))
+    add("LaunchCondition", ("NOT NEWERPRODUCTS OR Installed", "已安装更新版本。 A newer version is installed."),
+        ("VersionNT64", "请使用 64 位 Windows。 Use 64-bit Windows."))
     add("Directory", ("TARGETDIR", None, "SourceDir"),
         ("LocalAppDataFolder", "TARGETDIR", "."),
         ("LocalPrograms", "LocalAppDataFolder", "Programs"),
