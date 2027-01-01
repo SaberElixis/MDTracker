@@ -8,7 +8,7 @@ Track coin tosses, turn order and results in Yu-Gi-Oh! Master Duel on Windows. C
 
 ## Get started
 
-1. Download **MDTracker-Setup-v0.3.5-x64.exe** for the installer or **MDTracker-Portable-v0.3.5-x64.exe** to run directly. Both include MaaFramework and the OCR models. Close any running copy before upgrading. The executables are unsigned. You can compare the output of `Get-FileHash .\MDTracker-Setup-v0.3.5-x64.exe` in PowerShell with the release's `SHA256SUMS.txt`.
+1. Download **MDTracker-Setup-v0.3.6-x64.exe** for the installer or **MDTracker-Portable-v0.3.6-x64.exe** to run directly. Both include MaaFramework and the OCR models. Close any running copy before upgrading. The executables are unsigned. You can compare the output of `Get-FileHash .\MDTracker-Setup-v0.3.6-x64.exe` in PowerShell with the release's `SHA256SUMS.txt`.
 2. Click **English** at the top of the installer or app. The default is Simplified Chinese. Use **简体中文** to switch back. Both editions share the language preference in `%LOCALAPPDATA%\MDTracker\language.txt`. System dialogs use your Windows language. Switching the interface leaves game recognition, saved data and the current duel intact.
 3. Open the game and click **Start** before matchmaking. Tracking is off at each launch. Wait for **Window capture** or **Screen capture** before starting your first duel. Keep the result screen visible for a couple of seconds when possible.
 4. Click **Pause** to stop capture. Hiding the overlay or switching to another window does not pause tracking.
@@ -26,7 +26,7 @@ Use Windows 10 or 11 x64 and the Steam client, preferably in a 16:9 window or bo
 
 ![Draggable session overlay with sample data](docs/overlay-en.png)
 
-The overlay appears only while the game is in the foreground. Drag it to move it. Click **×** to hide it and **Show overlay** to bring it back. Session counts start over when you restart the app and are independent of the date filter.
+The light interface renders text at the Windows display scale. The overlay appears only while the game is in the foreground. It starts near the upper right and follows the game window when you move it. Drag to reposition it. Click **×** to hide it and **Show overlay** to bring it back. Session counts start over when you restart the app and are independent of the date filter.
 
 ## Interrupted duels and privacy
 

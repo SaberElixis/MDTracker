@@ -39,10 +39,11 @@ sealed class Setup : Form
         } catch(IOException){} catch(UnauthorizedAccessException){} catch(ArgumentException){}
         return Path.Combine(home,"战绩.db");
     }
-    static readonly Color Bg = Color.FromArgb(15, 25, 41);
-    static readonly Color Card = Color.FromArgb(27, 45, 68);
-    static readonly Color Pale = Color.FromArgb(168, 190, 215);
-    static readonly Color Mint = Color.FromArgb(96, 227, 194);
+    static readonly Color Ink = Color.FromArgb(16,39,70);
+    static readonly Color Bg = Color.FromArgb(237,244,252);
+    static readonly Color Card = Color.White;
+    static readonly Color Pale = Color.FromArgb(69,95,128);
+    static readonly Color Mint = Color.FromArgb(18,97,235);
     readonly TextBox folder = new TextBox();
     readonly CheckBox desktop = new CheckBox();
     readonly Button install, browse, cancel, language;
@@ -64,8 +65,10 @@ sealed class Setup : Form
     Button ActionButton(string value, int x, int y, int width, int height, bool main)
     {
         Button b = new Button {Text=value, FlatStyle=FlatStyle.Flat, BackColor=main?Mint:Card,
-            ForeColor=main?Bg:Color.White, Cursor=Cursors.Hand};
-        b.FlatAppearance.BorderSize=0;
+            ForeColor=main?Color.White:Ink, Cursor=Cursors.Hand};
+        b.FlatAppearance.BorderSize=main?0:1;
+        b.FlatAppearance.BorderColor=Color.FromArgb(197,216,239);
+        b.FlatAppearance.MouseOverBackColor=main?Color.FromArgb(6,72,189):Color.FromArgb(216,233,255);
         b.SetBounds(x,y,width,height);
         Controls.Add(b);
         return b;
@@ -80,7 +83,7 @@ sealed class Setup : Form
         StartPosition=FormStartPosition.CenterScreen;
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor=Bg;
-        ForeColor=Color.White;
+        ForeColor=Ink;
         Font=new Font("Microsoft YaHei UI",14,FontStyle.Regular,GraphicsUnit.Pixel);
         string previous=null;
         bool priorDesktop=false;
@@ -95,12 +98,12 @@ sealed class Setup : Form
         PictureBox mark=new PictureBox { Image=Icon.ToBitmap(), SizeMode=PictureBoxSizeMode.Zoom };
         mark.SetBounds(31,29,46,46);
         Controls.Add(mark);
-        Label title=Caption("",93,22,365,34,22,Color.White,true);
+        Label title=Caption("",93,22,365,34,22,Ink,true);
         Label version=Caption("",94,55,365,25,13,Mint,false);
-        Label location=Caption("",30,100,500,26,15,Color.White,true);
+        Label location=Caption("",30,100,500,26,15,Ink,true);
         folder.Text=String.IsNullOrWhiteSpace(previous)?Path.Combine(Local,"Programs","MDTracker"):previous.TrimEnd('\\');
         folder.SetBounds(32,137,432,31);
-        folder.ForeColor=Color.White;
+        folder.ForeColor=Ink;
         folder.BackColor=Card;
         folder.BorderStyle=BorderStyle.FixedSingle;
         folder.ReadOnly=repair;
@@ -118,7 +121,7 @@ sealed class Setup : Form
                 }
             }
         };
-        Label database=Caption("",30,185,460,25,15,Color.White,true);
+        Label database=Caption("",30,185,460,25,15,Ink,true);
         TextBox data=new TextBox {Text=RecordPath(), ReadOnly=true, BorderStyle=BorderStyle.None,
             BackColor=Bg, ForeColor=Pale, TabStop=false};
         data.SetBounds(32,216,530,26);

@@ -4,6 +4,20 @@ import tkinter as tk
 import i18n as ui
 from ctypes import wintypes as wt, byref
 from engine import user, foreground_game
+from display import Surface
+
+NO_ACTIVATE = 0x08000000
+TOPMOST = 0x00000008
+SET_POSITION = 0x0010 | 0x0001  # SWP_NOACTIVATE | SWP_NOSIZE
+
+
+def position(bounds, size, offset=None):
+    """Keep a dragged HUD inside the current game, including left-hand monitors."""
+    left, top, right, bottom = bounds
+    width, height = size
+    xspace, yspace = max(0, right - left - width), max(0, bottom - top - height)
+    dx, dy = offset or (xspace - round(width / 10), max(55, round((bottom - top) * 0.18)))
+    return left + min(xspace, max(0, dx)), top + min(yspace, max(0, dy))
 
 
 def rate_counts(wins, total, unit, *, compact=False):
@@ -23,7 +37,7 @@ class Overlay:
     WIDTH = 252
     HEIGHT = 210
 
-    def __init__(self, root, toggle, hide):
+    def __init__(self, root, toggle, hide, scale=1):
         self.root = root
         self.toggle = toggle
         self.hide = hide
@@ -35,17 +49,13 @@ class Overlay:
         w.title(ui.tr("统计助手 · 本次运行"))
         w.overrideredirect(True)
         w.attributes("-topmost", True)
-        w.attributes("-alpha", 0.95)
-        w.geometry(f"{self.WIDTH}x{self.HEIGHT}")
-        self.cv = tk.Canvas(
-            w,
-            width=self.WIDTH,
-            height=self.HEIGHT,
-            bg="#101b2b",
-            highlightthickness=1,
-            highlightbackground="#34516a",
-            bd=0,
-            cursor="fleur",
+        self.scale = scale
+        self.size = round(self.WIDTH * scale), round(self.HEIGHT * scale)
+        w.geometry("%dx%d" % self.size)
+        self.cv = Surface(
+            w, scale, width=self.size[0], height=self.size[1],
+            bg="#f8fbff", highlightthickness=1, highlightbackground="#a9c4ed",
+            bd=0, cursor="fleur",
         )
         self.cv.pack(fill="both", expand=True)
         self.cv.bind("<ButtonPress-1>", self.press)
@@ -54,59 +64,73 @@ class Overlay:
         self.dragging = False
         self.manual = False
         self.prev = None
-        self.anchor = None
-        # Tk wraps the canvas toplevel in a native window. Prevent the wrapper
-        # from taking the foreground from the game when shown or clicked.
+        self.anchor = self.offset = self.bounds = None
         w.update_idletasks()
         user.GetAncestor.restype = wt.HWND
-        self.hwnd = user.GetAncestor(w.winfo_id(), 2)  # GA_ROOT
-        style = user.GetWindowLongW(self.hwnd, -20)  # GWL_EXSTYLE
-        user.SetWindowLongW(self.hwnd, -20, style | 0x08000000)  # WS_EX_NOACTIVATE
+        self.hwnd = self.native_window()
+
+    def native_window(self):
+        # Tk can replace its native wrapper on the first map.
+        handle = user.GetAncestor(self.win.winfo_id(), 2)
+        if handle:
+            style = user.GetWindowLongW(handle, -20)
+            if not style & NO_ACTIVATE:
+                user.SetWindowLongW(handle, -20, style | NO_ACTIVATE)
+        return handle
 
     def sync(self):
-        hwnd = foreground_game() if self.enabled else None
+        game = foreground_game() if self.enabled else None
         rect = wt.RECT()
-        if not hwnd or not user.GetWindowRect(hwnd, byref(rect)):
+        if (not game or not user.GetWindowRect(game, byref(rect))
+                or rect.right <= rect.left or rect.bottom <= rect.top):
             if self.shown:
                 self.win.withdraw()
-                self.shown = False
-                self.dragging = False
+            self.shown = self.dragging = False
+            self.anchor = self.bounds = None
             return
-        if not self.manual:
-            pos = (
-                rect.right - self.WIDTH - 25,
-                rect.top + max(55, int((rect.bottom - rect.top) * 0.18)),
-            )
-            if pos != self.anchor:
-                self.anchor = pos
-                self.move(*pos)
-        if not self.shown:
-            self.win.state("normal")
+        self.bounds = (rect.left, rect.top, rect.right, rect.bottom)
+        restore = not self.shown or not user.IsWindowVisible(self.hwnd)
+        if restore:
+            self.win.deiconify()
+            self.win.update_idletasks()
+            self.hwnd = self.native_window()
             self.shown = True
+        target = position(self.bounds, self.size, self.offset)
+        actual = wt.RECT()
+        if (restore or self.anchor != (game, target)
+                or not user.GetWindowRect(self.hwnd, byref(actual))
+                or (actual.left, actual.top) != target
+                or not user.GetWindowLongW(self.hwnd, -20) & TOPMOST):
+            self.move(*target)
+            self.anchor = (game, target)
 
     def move(self, x, y):
-        x0, y0 = user.GetSystemMetrics(76), user.GetSystemMetrics(77)
-        x = max(x0, min(x, x0 + user.GetSystemMetrics(78) - self.WIDTH))
-        y = max(y0, min(y, y0 + user.GetSystemMetrics(79) - self.HEIGHT))
-        self.win.geometry(f"+{x}+{y}")
+        # Native absolute coordinates are unambiguous even for negative origins.
+        if not user.SetWindowPos(self.hwnd, -1, x, y, 0, 0, SET_POSITION):
+            self.anchor = None
+            self.win.geometry(f"+{x}+{y}")
 
     def press(self, e):
-        self.start = (e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y())
+        self.start = (e.x_root, e.y_root, self.win.winfo_rootx(), self.win.winfo_rooty())
         self.dragging = False
 
     def drag(self, e):
         a, b, x, y = self.start
-        if abs(e.x_root - a) + abs(e.y_root - b) < 5 and not self.dragging:
+        if not self.bounds or abs(e.x_root - a) + abs(e.y_root - b) < 5:
             return
         self.dragging = self.manual = True
-        self.move(x + e.x_root - a, y + e.y_root - b)
+        left, top = self.bounds[:2]
+        target = position(self.bounds, self.size, (x + e.x_root - a - left, y + e.y_root - b - top))
+        self.offset = target[0] - left, target[1] - top
+        self.move(*target)
 
     def release(self, e):
         if self.dragging:
             return
-        if e.y <= 36 and e.x >= 218:
+        x, y = e.x / self.scale, e.y / self.scale
+        if y <= 36 and x >= 218:
             self.hide()
-        elif e.y <= 36 and 131 <= e.x < 218:
+        elif y <= 36 and 131 <= x < 218:
             self.toggle()
 
     def show_or_hide(self):
@@ -122,7 +146,7 @@ class Overlay:
         c = self.cv
         c.delete("all")
 
-        def txt(x, y, v, size=12, color="#d8e6fa", bold=False, anchor="w"):
+        def txt(x, y, v, size=12, color="#193554", bold=False, anchor="w"):
             c.create_text(
                 x,
                 y,
@@ -132,21 +156,21 @@ class Overlay:
                 font=("Segoe UI" if ui.english else "Microsoft YaHei UI", -size, "bold" if bold else "normal"),
             )
 
-        mint = "#63e6c3"
-        gray = "#9aafc6"
-        c.create_rectangle(0, 0, self.WIDTH, 35, outline="", fill="#182b40")
-        txt(11, 17, "⠿  本次运行", 13, "#eef6ff", True)
-        txt(109, 17, str(counts.total) if ui.english else f"{counts.total} 局", 12 if counts.total < 1000 else 10, gray, False, "center")
+        mint = "#007460"
+        gray = "#4f6784"
+        c.create_rectangle(0, 0, self.WIDTH, 35, outline="", fill="#1259d2")
+        txt(11, 17, "⠿  本次运行", 13, "#ffffff", True)
+        txt(109, 17, str(counts.total) if ui.english else f"{counts.total} 局", 12 if counts.total < 1000 else 10, "#ffffff", False, "center")
         txt(
             175,
             17,
             "▶  开始识别" if paused else "Ⅱ  暂停识别",
             12,
-            mint,
+            "#ffffff",
             True,
             "center",
         )
-        txt(233, 17, "×", 19, gray, False, "center")
+        txt(233, 17, "×", 19, "#ffffff", False, "center")
         # The opening and the outcome are independent, including during a game.
         def card(top, bottom, fill, edge):
             left, right, r = 8, self.WIDTH - 8, 8
@@ -158,32 +182,32 @@ class Overlay:
             )
 
         def metric(x, y, title, value, color):
-            txt(x, y, title, 12, "#b6cade", False, "center")
+            txt(x, y, title, 12, "#334f74", False, "center")
             txt(x, y + 25, str(value), 21 if value < 1000 else 16, color, True, "center")
 
-        card(42, 115, "#192b42", "#2b4561")
+        card(42, 115, "#ffffff", "#c6d9f5")
         for x, title, rate, wins, total, unit, tint in [
-            (48, "硬币胜率", counts.coin_rate, counts.coin_wins, counts.coin_total, "次", "#ffce79"),
-            (126, "先手胜率", counts.first_rate, counts.first_wins, counts.first_settled, "局", "#8dc6ff"),
-            (204, "后手胜率", counts.second_rate, counts.second_wins, counts.second_settled, "局", "#c7b0ff"),
+            (48, "硬币胜率", counts.coin_rate, counts.coin_wins, counts.coin_total, "次", "#995200"),
+            (126, "先手胜率", counts.first_rate, counts.first_wins, counts.first_settled, "局", "#145be0"),
+            (204, "后手胜率", counts.second_rate, counts.second_wins, counts.second_settled, "局", "#6940c5"),
         ]:
             short = {"先手胜率": "First", "后手胜率": "Second"}
-            txt(x, 56, short.get(title, title) if ui.english else title, 12, "#c2d3e8", False, "center")
+            txt(x, 56, short.get(title, title) if ui.english else title, 12, "#344f71", False, "center")
             txt(x, 78, rate, 16 if len(rate) > 5 else 18, tint, True, "center")
             amount = rate_counts(wins, total, unit, compact=True)
-            txt(x, 101, amount, 11 if total < 10000 else 10, "#b6cade", False, "center")
+            txt(x, 101, amount, 11 if total < 10000 else 10, "#334f74", False, "center")
         for x in (87, 165):
-            c.create_line(x, 54, x, 103, fill="#344b65")
+            c.create_line(x, 54, x, 103, fill="#dbe7f9")
 
-        card(122, 180, "#142b35", "#264551")
+        card(122, 180, "#eef5ff", "#c8dcfa")
         metric(37, 138, "胜", counts.wins, mint)
-        metric(94, 138, "负", counts.losses, "#ff96a3")
-        metric(151, 138, "平", counts.draws, "#bfd1e3")
-        metric(210, 138, "待结算", counts.pending, "#efc37c")
+        metric(94, 138, "负", counts.losses, "#bf3855")
+        metric(151, 138, "平", counts.draws, "#39587e")
+        metric(210, 138, "待结算", counts.pending, "#925100")
         label = "识别已关闭" if paused else phase
         color = gray if paused else mint
         c.create_oval(13, 192, 19, 198, fill=color, outline="")
         txt(25, 195, label, 12, color, True)
         toss = ("Coin " + ui.tr(coin).lower() if ui.english else "硬币" + coin) if coin else ""
         status = " · ".join(x for x in (toss, ui.tr(turn)) if x)
-        txt(239, 195, status, 12, "#efc37c", False, "e")
+        txt(239, 195, status, 12, "#925100", False, "e")

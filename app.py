@@ -8,6 +8,7 @@ from contextlib import closing
 import shutil
 from version import VERSION
 import storage
+from display import Surface, enable_dpi, dpi_scale, fit_scale, rounded
 import i18n as ui
 from i18n import tr
 from ledger import PENDING, SessionStats
@@ -15,6 +16,7 @@ from overlay import Overlay, rate_counts
 import logging
 from logging.handlers import RotatingFileHandler
 
+enable_dpi()
 ROOT = Path(__file__).resolve().parent
 SELFTEST = sys.argv[1:] == ["--self-test"]
 if SELFTEST:
@@ -330,20 +332,24 @@ def export():
             messagebox.showerror(tr("导出失败"), str(e))
 
 
-BG = "#0a101c"
-PANEL = "#111d2e"
-DEEP = "#0e192a"
-EDGE = "#243449"
-TEXT = "#f0f5ff"
-MUTED = "#94aac4"
-DIM = "#7289a5"
-MINT = "#63e6c3"
-GOLD = "#efc37c"
-BLUE = "#80baff"
-VIOLET = "#b5a1ff"
-ROSE = "#ff8d98"
-BAR = "#23364d"
-LINK = "#c6d7ed"
+BG = "#edf4fc"
+PANEL = "#ffffff"
+DEEP = "#f4f8ff"
+EDGE = "#d5e3f4"
+TEXT = "#102746"
+MUTED = "#455f80"
+DIM = "#566c89"
+MINT = "#007563"
+GOLD = "#975100"
+BLUE = "#145be0"
+VIOLET = "#7043cb"
+ROSE = "#bc304d"
+BAR = "#eaf1fc"
+LINK = "#213f64"
+ACCENT = "#1261eb"
+SOFT = "#e6f0ff"
+WIN_BG = "#d9f8ef"
+LOSS_BG = "#ffe6ea"
 
 
 def create_window():
@@ -411,17 +417,36 @@ if not SELFTEST:
 
 root.configure(bg=BG)
 sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-W, H = min(1100, sw - 40), min(760, sh - 94)
-root.geometry(f"{W}x{H}+{max(0, (sw - W) // 2)}+{max(0, (sh - H) // 2 - 24)}")
-root.minsize(min(930, W), min(620, H))
+def screen_scale():
+    return fit_scale(dpi_scale(root.winfo_id()), sw, sh)
+
+
+scale = screen_scale()
+
+
+def px(value):
+    return round(value * scale)
+
+
+W, H = min(1136, int((sw - 30) / scale)), min(794, int((sh - 98) / scale))
+root.geometry(f"{px(W)}x{px(H)}+{max(0, (sw - px(W)) // 2)}+{max(0, (sh - px(H)) // 2 - px(20))}")
+root.minsize(min(px(930), sw - 24), min(px(620), sh - 88))
 root.option_add("*Font", "{Microsoft YaHei UI} 10")
 
 
+def center_dialog(t, width, height):
+    x = root.winfo_rootx() + px((W - width) / 2)
+    y = root.winfo_rooty() + px((H - height) / 2)
+    t.geometry(f"{px(width)}x{px(height)}+{x}+{y}")
+
+
 def canvas(parent, bg=BG):
-    return tk.Canvas(parent, bg=bg, bd=0, highlightthickness=0)
+    return Surface(parent, scale, bg=bg, bd=0, highlightthickness=0)
 
 
 def box(c, x, y, w, h, bg=PANEL, r=13, border=""):
+    if h <= 60 and w <= 470:
+        return c.tile(x, y, w, h, bg, r, border)
     # Rounded panels without retaining bitmap backing images.
     r = min(w / 2, h / 2, r)
     return c.create_polygon(
@@ -462,9 +487,10 @@ def text(c, x, y, s, size=14, color=TEXT, bold=False, anchor="w", latin=False):
         y,
         text=tr(s),
         font=(
-            "Segoe UI" if latin or ui.english else "Microsoft YaHei UI",
-            -size,
-            "bold" if bold else "normal",
+            ("Segoe UI Semibold" if bold and size < 18 else "Segoe UI")
+            if latin or ui.english and s != "简体中文" else "Microsoft YaHei UI",
+            -max(13, size),
+            "bold" if bold and (size >= 18 or not (latin or ui.english)) else "normal",
         ),
         fill=color,
         anchor=anchor,
@@ -479,39 +505,55 @@ def dot(c, x, y, r, color):
     c.create_oval(x - r, y - r, x + r, y + r, fill=color, outline="")
 
 
-def hit(c, x, y, w, h, fn, tip=None):
+def hit(c, x, y, w, h, fn, *, hover=True):
     key = c.create_rectangle(x, y, x + w, y + h, outline="", fill="")
-    c.tag_bind(key, "<Button-1>", lambda e: c.after_idle(fn))
-    c.tag_bind(key, "<Enter>", lambda e: c.configure(cursor="hand2"))
-    c.tag_bind(key, "<Leave>", lambda e: c.configure(cursor=""))
+    c.action(key, "<Button-1>", lambda e: c.after_idle(fn))
+    if hover:
+        c.action(key, "<Enter>", lambda e: c.configure(cursor="hand2"))
+        c.action(key, "<Leave>", lambda e: c.configure(cursor=""))
     return key
 
 
-def button(c, x, y, w, label, fn, primary=False, h=34):
-    bg = MINT if primary else "#1b2c42"
-    b = box(c, x, y, w, h, bg, 8)
-    text(c, x + w / 2, y + h / 2, label, 13, BG if primary else LINK, True, "center")
-    key = hit(c, x, y, w, h, fn)
-    c.tag_bind(
-        key,
-        "<Enter>",
-        lambda e: (
-            c.configure(cursor="hand2"),
-            c.itemconfigure(b, fill="#92f6db" if primary else "#29405b"),
-        ),
-    )
-    c.tag_bind(
-        key, "<Leave>", lambda e: (c.configure(cursor=""), c.itemconfigure(b, fill=bg))
-    )
+def button(c, x, y, w, label, fn, primary=False, h=36, symbol=None, accent=False):
+    bg = ACCENT if primary else SOFT if accent else PANEL
+    fg = PANEL if primary else BLUE if accent else LINK
+    edge = "" if primary or accent else "#c5d8ef"
+    b = box(c, x, y, w, h, bg, 10, edge)
+    center = x + w / 2
+    if symbol:
+        c.glyph(symbol, x + (14 if symbol == "plus" else 18), y + h / 2, fg if primary else BLUE, 17)
+    size = 15 if primary or (not ui.english and w >= 90) else 14
+    if w > 200:
+        size = 14
+    if ui.english and symbol == "plus":
+        size = 13
+    text(c, center + (10 if symbol else 0), y + h / 2, label,
+         size, fg, primary or ui.english, "center")
+    key = hit(c, x, y, w, h, fn, hover=False)
+    original = c.itemcget(b, "image")
+    def hover(e):
+        c.configure(cursor="hand2")
+        color = "#0648bd" if primary else "#d8e9ff"
+        c.hover = rounded(c._root(), c.px(w), c.px(h), c.px(10), edge, color)
+        c.itemconfigure(b, image=c.hover)
+    c.action(key, "<Enter>", hover)
+    c.action(key, "<Leave>", lambda e: (c.configure(cursor=""), c.itemconfigure(b, image=original)))
+
+
+def section(c, name, title, y=30):
+    box(c, 21, y - 14, 28, 28, SOFT, 9)
+    c.glyph(name, 35, y, BLUE, 20)
+    text(c, 59, y, title, 18, TEXT, True)
 
 
 def icon(c, x, y):
     from PIL import Image, ImageTk
-
-    if not hasattr(c, "hero_icon"):
-        path = Path(__file__).resolve().parent / "assets" / "icon.ico"
-        with Image.open(path) as ico:
-            c.hero_icon = ImageTk.PhotoImage(ico.ico.getimage((48, 48)))
+    size = c.px(50)
+    if getattr(c, "hero_size", None) != size:
+        with Image.open(ROOT / "assets" / "icon.ico") as ico:
+            art = ico.ico.getimage((256, 256)).resize((size, size), Image.Resampling.LANCZOS)
+            c.hero_icon = ImageTk.PhotoImage(art)
+            c.hero_size = size
     c.create_image(x, y, image=c.hero_icon)
 
 
@@ -529,9 +571,7 @@ def edit(k=None):
     t.title(tr("修正对局" if k else "补录对局"))
     t.transient(root)
     t.configure(bg=PANEL)
-    t.geometry(
-        f"414x304+{root.winfo_rootx() + (W - 414) // 2}+{root.winfo_rooty() + (H - 304) // 2}"
-    )
+    center_dialog(t, 414, 304)
     t.resizable(False, False)
     t.grab_set()
     c = canvas(t, PANEL)
@@ -588,11 +628,11 @@ def edit(k=None):
                     y - 18,
                     92,
                     36,
-                    "#19403f" if active else BAR,
+                    SOFT if active else DEEP,
                     8,
-                    MINT if active else "",
+                    BLUE if active else EDGE,
                 )
-                text(c, x + 46, y, val, 14, MINT if active else LINK, True, "center")
+                text(c, x + 46, y, val, 14, BLUE if active else LINK, True, "center")
                 hit(c, x, y - 18, 92, 36, lambda a=i, b=val: choose(a, b))
         line(c, 24, 222, 390, 222)
         if k:
@@ -632,8 +672,12 @@ def switch_panel():
 
 def follow_game():
     if not stop.is_set() and panel:
-        panel.sync()
-        root.after(100 if panel.shown else 200, follow_game)
+        try:
+            panel.sync()
+        except (tk.TclError, OSError):
+            logger.exception("Window tracking failed")
+        finally:
+            root.after(100 if panel.shown else 200, follow_game)
 
 
 def reset():
@@ -668,8 +712,7 @@ def change_storage():
     t.transient(root)
     t.configure(bg=PANEL)
     t.resizable(False, False)
-    x, y = root.winfo_rootx() + (W - 610) // 2, root.winfo_rooty() + (H - 362) // 2
-    t.geometry(f"610x362+{x}+{y}")
+    center_dialog(t, 610, 362)
     t.grab_set()
     c = canvas(t, PANEL)
     c.pack(fill="both", expand=True)
@@ -679,8 +722,8 @@ def change_storage():
         box(c, 24, y, 450, 38, DEEP, 7, EDGE)
         entry = tk.Entry(t, textvariable=var, readonlybackground=DEEP, fg=LINK,
                          selectbackground="#29516a", bd=0, highlightthickness=0,
-                         state="readonly", font=("Microsoft YaHei UI", -13))
-        entry.place(x=34, y=y + 6, width=430, height=26)
+                         state="readonly", font=("Microsoft YaHei UI", -px(14)))
+        entry.place(x=px(34), y=px(y + 6), width=px(430), height=px(26))
         entry.xview_moveto(1)
         return entry
 
@@ -760,32 +803,20 @@ def switch_language():
 def header():
     c = top
     c.delete("all")
-    icon(c, 25, 37)
-    text(c, 59, 28, TITLE, 20, TEXT, True)
-    text(c, 60, 52, "D U E L   S T A T I S T I C S" if ui.english else "M A S T E R   D U E L", 11, MUTED, True, latin=True)
-    x = W - 24 * 2
-    button(c, x - 552, 20, 84, "简体中文" if ui.english else "English", switch_language)
-    button(c, x - 457, 20, 102, "存储设置", change_storage)
-    button(
-        c,
-        x - 345,
-        20,
-        102,
-        "停用悬浮框" if panel and panel.enabled else "启用悬浮框",
-        switch_panel,
-    )
-    text(c, x - 140, 37, "数据目录  ↗", 13, LINK, anchor="e")
-    hit(c, x - 238, 16, 110, 42, open_records)
-    button(
-        c,
-        x - 113,
-        19,
-        113,
-        "▶  开始识别" if pause.is_set() else "Ⅱ  暂停识别",
-        toggle,
-        True,
-        h=37,
-    )
+    icon(c, 26, 40)
+    text(c, 65, 30, TITLE, 22, TEXT, True)
+    text(c, 66, 55, "D U E L   S T A T I S T I C S" if ui.english else "M A S T E R   D U E L",
+         13, BLUE, True, latin=True)
+    right = W - 48
+    button(c, right - 558, 21, 79, "简体中文" if ui.english else "English", switch_language)
+    button(c, right - 471, 21, 102, "存储设置", change_storage, symbol="storage")
+    button(c, right - 361, 21, 124, "停用悬浮框" if panel and panel.enabled else "启用悬浮框",
+           switch_panel, symbol="screen")
+    button(c, right - 229, 21, 103, "Data folder" if ui.english else "数据目录",
+           open_records, symbol="folder" if not ui.english else None)
+    off = pause.is_set()
+    label = ("Start" if off else "Pause") if ui.english else ("开始识别" if off else "暂停识别")
+    button(c, right - 116, 19, 116, label, toggle, True, 40, "play" if off else "pause")
 
 
 def change_scope(value):
@@ -802,9 +833,7 @@ def pick_dates():
     t.transient(root)
     t.resizable(False, False)
     t.configure(bg=PANEL)
-    x = root.winfo_rootx() + (W - 650) // 2
-    y = root.winfo_rooty() + (H - 444) // 2
-    t.geometry(f"650x444+{x}+{y}")
+    center_dialog(t, 650, 444)
     c = canvas(t, PANEL)
     c.pack(fill="both", expand=True)
     t.grab_set()
@@ -867,8 +896,8 @@ def pick_dates():
                 edge = day in (first, last)
                 inside = first and first < day < last
                 if edge or inside:
-                    box(c, cx - 19, cy - 14, 38, 28, MINT if edge else "#204045", 7)
-                tint = BG if edge else DIM if day > current else MINT if inside or day == current else LINK
+                    box(c, cx - 19, cy - 14, 38, 28, ACCENT if edge else SOFT, 7)
+                tint = PANEL if edge else "#8498b0" if day > current else BLUE if inside or day == current else LINK
                 text(c, cx, cy, str(day.day), 14, tint, edge or day == current, "center", True)
                 if day <= current:
                     hit(c, cx - 19, cy - 14, 38, 28, lambda v=day: select(v))
@@ -889,9 +918,9 @@ def pick_dates():
 def dial(c, x, y, r, n, w, l, d):
     from PIL import Image, ImageTk, ImageDraw
 
-    key = (r, n, w, l, d)
+    key = (r, n, w, l, d, c.factor)
     if getattr(c, "meterkey", None) != key:
-        z = 3
+        z = 4
         mid = r + 13
         size = 2 * mid
         im = Image.new("RGB", (size * z, size * z), PANEL)
@@ -905,8 +934,8 @@ def dial(c, x, y, r, n, w, l, d):
                 (mid + radius) * z,
             )
 
-        g.ellipse(bounds(r + 4), outline=BAR, width=9 * z)
-        g.ellipse(bounds(r - 10), outline="#26394d", width=z)
+        g.ellipse(bounds(r + 4), outline="#e2ecfa", width=10 * z)
+        g.ellipse(bounds(r - 10), outline="#e5effb", width=z)
         for idx in range(60):
             a = idx * math.pi / 30
             start = r + 7
@@ -916,21 +945,21 @@ def dial(c, x, y, r, n, w, l, d):
                     ((mid + t * math.cos(a)) * z, (mid + t * math.sin(a)) * z)
                     for t in (start, end)
                 ],
-                fill="#51728a" if idx % 5 == 0 else "#293e54",
+                fill="#71a1ec" if idx % 5 == 0 else "#bfd7f5",
                 width=z,
             )
         if n:
             angle = -90
-            for val, col in [(w, MINT), (l, ROSE), (d, DIM)]:
+            for val, col in [(w, "#00b59a"), (l, "#ff7086"), (d, "#8ea4c3")]:
                 if not val:
                     continue
                 arc = 360 * val / n
                 gap = min(1.3, arc * 0.12) if val < n else 0
                 g.arc(
-                    bounds(r + 4), angle + gap, angle + arc - gap, fill=col, width=9 * z
+                    bounds(r + 4), angle + gap, angle + arc - gap, fill=col, width=10 * z
                 )
                 angle += arc
-        c.meter = ImageTk.PhotoImage(im.resize((size, size), Image.Resampling.LANCZOS))
+        c.meter = ImageTk.PhotoImage(im.resize((c.px(size), c.px(size)), Image.Resampling.LANCZOS))
         c.meterkey = key
     c.create_image(x, y, image=c.meter)
 
@@ -938,17 +967,18 @@ def dial(c, x, y, r, n, w, l, d):
 def overview():
     c = main
     c.delete("all")
-    box(c, 1, 1, mw - 3, ph - 3, PANEL, 16, EDGE)
-    text(c, 23, 28, "战绩概览", 16, TEXT, True)
+    box(c, 1, 1, mw - 3, ph - 3, PANEL, 23, EDGE)
+    section(c, "chart", "战绩概览")
+    box(c, mw - 349, 13, 329, 34, DEEP, 11)
     for i, name in enumerate(("今天", "近7天", "本月", "全部", "选日期")):
-        x = mw - 334 + i * 61
+        x = mw - 346 + i * 62
         selected = name == scope.mode
-        width = 70 if name == "选日期" else 57
-        if selected or name == "选日期":
-            box(c, x, 14, width, 28, "#254044" if selected else BAR, 7)
-        text(c, x + width / 2, 28, tr(name) + (" ▾" if i == 4 else ""),
-             12, MINT if selected else LINK, True, "center")
-        hit(c, x, 14, width, 28, pick_dates if i == 4 else lambda v=name: change_scope(Period(v)))
+        width = 76 if name == "选日期" else 60
+        if selected:
+            box(c, x, 15, width, 30, ACCENT, 9)
+        text(c, x + width / 2, 30, tr(name) + (" ▾" if i == 4 else ""),
+             14, PANEL if selected else MUTED, selected or ui.english, "center")
+        hit(c, x, 15, width, 30, pick_dates if i == 4 else lambda v=name: change_scope(Period(v)))
     _, w, l, d, coins, heads, _, fw, _, lw, fd, ld = summary
     n = w + l + d
     x = int(mw * 0.207)
@@ -961,14 +991,14 @@ def overview():
         x,
         y - 10,
         f"{100 * w / n:.1f}%" if n else "—",
-        26 if r > 58 else 19,
+        29 if r > 58 else 20,
         TEXT,
         True,
         "center",
         True,
     )
-    text(c, x, y + 19, "总胜率", 13, MUTED, anchor="center")
-    text(c, x, ph - 24, f"{w} W   {l} L   {d} D" if ui.english else f"{w} 胜   {l} 负   {d} 平", 13, LINK, True, "center")
+    text(c, x, y + 16, "总胜率", 14, MUTED, anchor="center")
+    text(c, x, ph - 24, f"{w} W   {l} L   {d} D" if ui.english else f"{w} 胜   {l} 负   {d} 平", 14, LINK, True, "center")
     left = int(mw * 0.415)
     line(c, left - 18, 62, left - 18, ph - 27)
     for i, (title, num, den, unit, col) in enumerate(
@@ -978,23 +1008,26 @@ def overview():
             ("后手胜率", lw, ld, "局", VIOLET),
         ]
     ):
-        y = 69 + i * ((ph - 129) // 2)
-        text(c, left + 4, y, title, 14, LINK, True)
-        amount = rate_counts(num, den, unit, compact=den >= 1000 or mw < 500)
-        text(c, (left + mw - (3 if ui.english else 42)) // 2, y, amount, 13, MUTED, anchor="center")
+        y = 75 + i * ((ph - 133) // 2)
+        ink = ("#efa51a", "#2475ff", "#9060fa")[i]
+        c.glyph(("toss", "first", "second")[i], left + 10, y, ink, 20)
+        compact = mw < 560 and den >= 1000
+        text(c, left + 26, y, title, 13 if compact else 15 if mw >= 560 else 14, TEXT, True)
+        amount = rate_counts(num, den, unit, compact=den >= 100 or mw < 545)
+        text(c, (left + mw + (32 if ui.english else 4)) // 2, y, amount, 14 if mw > 575 and den < 1000 else 13, MUTED, anchor="center")
         text(
-            c, mw - 25, y, f"{num / den:.1%}" if den else "—", 19, col, True, "e", True
+            c, mw - 25, y, f"{num / den:.1%}" if den else "—", 21 if mw > 555 else 18, col, True, "e", True
         )
         length = mw - 30 - left
-        box(c, left + 4, y + 19, length, 6, BAR, 3)
+        box(c, left + 4, y + 19, length, 7, BAR, 4)
         if num:
-            box(c, left + 4, y + 19, max(4, length * num / den), 6, col, 3)
+            box(c, left + 4, y + 19, max(4, length * num / den), 7, ink, 4)
 
 
 def telemetry():
     c = side
     c.delete("all")
-    box(c, 1, 1, rw - 3, ph - 3, DEEP, 16, EDGE)
+    box(c, 1, 1, rw - 3, ph - 3, PANEL, 23, EDGE)
     paused = pause.is_set()
     tag = "未开启" if paused else live["phase"]
     msg = "识别已关闭" if paused else live["status"]
@@ -1005,10 +1038,13 @@ def telemetry():
         if tag in ["异常", "等待画面"]
         else MINT
     )
-    text(c, 21, 28, "本局追踪", 16, TEXT, True)
-    dot(c, rw - 130, 28, 4, col)
-    text(c, rw - 119, 28, msg, 12, col)
-    y = (ph - 50) * 0.34 + 21
+    section(c, "pulse", "本局追踪")
+    chip = 148 if ui.english else 140
+    box(c, rw - chip - 20, 16, chip, 28, WIN_BG if col == MINT else DEEP, 14)
+    dot(c, rw - chip - 5, 30, 4, col)
+    text(c, rw - chip + 6, 30, msg, 13, col)
+    area = int(ph * 0.53)
+    box(c, 18, 55, rw - 36, area - 55, DEEP, 14)
     for i, (title, val, tint) in enumerate(
         [
             ("当前阶段", tag, col),
@@ -1016,11 +1052,14 @@ def telemetry():
             ("行动顺序", live["turn"] or "—", BLUE),
         ]
     ):
-        x = 21 + i * (rw - 30) / 3
-        text(c, x, y - 13, title, 12, MUTED)
-        text(c, x, y + 13, val, 14 if ui.english else 16, tint, True)
-    y = int(ph * 0.53)
-    line(c, 20, y, rw - 21, y)
+        step = (rw - 36) / 3
+        x = 18 + (i + 0.5) * step
+        y = (area + 55) / 2
+        if i:
+            line(c, x - step / 2, y - 19, x - step / 2, y + 19)
+        text(c, x, y - 12, title, 14, MUTED, anchor="center")
+        text(c, x, y + 12, val, 15 if ui.english and len(tr(val)) <= 11 else 13 if ui.english else 17, tint, True, "center")
+    y = area
     text(c, 21, y + 25, "最近 10 局" if scope.mode == "全部" else "所选时段 · 最近 10 局", 14, LINK, True)
     if recent:
         totals = "   ".join(f"{recent.count(ch)} {tr(ch)[0]}" for ch in "胜负平")
@@ -1030,22 +1069,22 @@ def telemetry():
     for i in range(10):
         val = recent[i] if i < len(recent) else ""
         x = 22 + i * w
-        tint = {"胜": MINT, "负": ROSE, "平": LINK}.get(val, DIM)
+        tint = {"胜": MINT, "负": ROSE, "平": LINK, PENDING: GOLD}.get(val, DIM)
         box(
             c,
             x,
             y + 46,
             w - 5,
             h,
-            {"胜": "#164039", "负": "#442836", "平": BAR}.get(val, "#19293c"),
-            6,
+            {"胜": WIN_BG, "负": LOSS_BG, "平": BAR, PENDING: "#fff3d6"}.get(val, DEEP),
+            9,
         )
         text(
             c,
             x + (w - 5) / 2,
             y + 46 + h / 2,
             ("?" if ui.english else "待") if val == PENDING else (tr(val) or "·")[0],
-            13,
+            15,
             tint,
             True,
             "center",
@@ -1078,8 +1117,8 @@ def turn_page(d):
 
 
 def row_edit(event, rows, step, width):
-    i = math.floor((event.y - 91) / step)
-    if 0 <= i < len(rows) and event.x < width * 0.845:
+    i = math.floor((event.y / scale - 91) / step)
+    if 0 <= i < len(rows) and event.x / scale < width * 0.845:
         edit(rows[i][0])
 
 
@@ -1088,23 +1127,21 @@ def history():
     c.delete("all")
     width = W - 48
     n = summary[0]
-    box(c, 1, 1, width - 3, lh - 3, PANEL, 16, EDGE)
-    text(c, 22, 30, "对局记录", 16, TEXT, True)
-    text(c, 106, 30, str(n) if ui.english else str(n) + " 局", 13, MUTED)
-    button(c, 174, 14, 225, ui.caption(scope, today) + "   ▾", pick_dates, h=32)
+    box(c, 1, 1, width - 3, lh - 3, PANEL, 23, EDGE)
+    section(c, "list", "对局记录", 31)
+    text(c, 141, 31, str(n) if ui.english else str(n) + " 局", 14, MUTED)
+    caption = ui.caption(scope, today)
+    button(c, 204, 14, 236, caption, pick_dates, h=34,
+           symbol="calendar" if len(caption) < 22 else None)
     for i, (label, fn) in enumerate(
-        [
-            ("检测截图", test),
-            (tr("重置本局"), reset),
-            ("导出 CSV", export),
-            ("＋  补录", edit),
-        ]
+        [("检测截图", test), ("重置本局", reset), ("导出 CSV", export), ("Add duel" if ui.english else "补录", edit)]
     ):
-        button(c, width - 421 + i * 101, 14, 94, label, fn, h=32)
+        button(c, width - 421 + i * 101, 14, 94, label, fn, h=34,
+               symbol="plus" if i == 3 else None, accent=i == 3)
     anchors = [0.025, 0.28, 0.47, 0.665, 0.845]
-    box(c, 14, 59, width - 28, 32, "#1a2a40", 6)
+    box(c, 14, 59, width - 28, 32, "#edf4ff", 9)
     for f, s in zip(anchors, ["对局时间", "硬币", "行动顺序", "结果", "操作"]):
-        text(c, width * f + 6, 75, s, 12, MUTED, True)
+        text(c, width * f + 6, 75, s, 14, MUTED, True)
     rows = db.execute(
         "select * from matches " + where + " order by stamp desc, id desc limit ? offset ?",
         (*args, limit, page * limit),
@@ -1118,28 +1155,28 @@ def history():
     for i, (k, stamp, coin, order, result) in enumerate(rows):
         y = 91 + step * (i + 0.5)
         if i:
-            line(c, 22, y - step / 2, width - 22, y - step / 2, "#1c2d42")
-        text(c, width * 0.025 + 6, y, stamp, 14, LINK, latin=True)
+            line(c, 22, y - step / 2, width - 22, y - step / 2, "#e6eef8")
+        text(c, width * 0.025 + 6, y, stamp, 15, LINK, latin=True)
         dot(c, width * 0.28 + 10, y, 4, GOLD if coin == "赢" else DIM)
-        text(c, width * 0.28 + 24, y, coin, 13, LINK)
+        text(c, width * 0.28 + 24, y, coin, 15, LINK)
         text(
             c,
             width * 0.47 + 6,
             y,
             order,
-            13,
+            15,
             BLUE if order == "先手" else VIOLET if order == "后手" else DIM,
         )
         x = width * 0.665 + 6
         box(
-            c, x, y - 11, 66 if ui.english else 54, 22, {"胜": "#164039", "负": "#442836"}.get(result, BAR), 6
+            c, x, y - 12, 76, 24, {"胜": WIN_BG, "负": LOSS_BG, PENDING: "#fff2d3"}.get(result, BAR), 12
         )
         text(
             c,
-            x + (33 if ui.english else 27),
+            x + 38,
             y,
             {"胜": "胜利", "负": "失败", "平": "平局"}.get(result, tr("待结算")),
-            12,
+            14,
             {"胜": MINT, "负": ROSE, PENDING: GOLD}.get(result, LINK),
             True,
             "center",
@@ -1149,8 +1186,8 @@ def history():
             width * 0.845 + 6,
             y,
             "补结果  ›" if result == PENDING else "修正   ›",
-            13,
-            GOLD if result == PENDING else MUTED,
+            14,
+            GOLD if result == PENDING else BLUE,
         )
         hit(c, width * 0.845, y - 14, 84, 28, lambda key=k: edit(key))
     if not rows:
@@ -1232,23 +1269,25 @@ def refresh():
 
 
 def layout():
-    global W, H, mw, rw, ph, lh, limit
-    W, H = root.winfo_width(), root.winfo_height()
+    global W, H, mw, rw, ph, lh, limit, scale
+    scale = screen_scale()
+    W, H = round(root.winfo_width() / scale), round(root.winfo_height() / scale)
     if W < 800:
         W, H = 1000, 690
     mw = int((W - 64) * 0.6)
     rw = W - 64 - mw
     ph = max(211, min(274, int(H * 0.353)))
     lh = H - 128 - ph
-    limit = max(1, int((lh - 139) / 37))
+    limit = max(1, int((lh - 139) / 39))
     for c, x, y, w, h in [
-        (top, 24, 0, W - 48, 76),
+        (top, 24, 0, W - 48, 77),
         (main, 24, 77, mw, ph),
         (side, mw + 40, 77, rw, ph),
         (log, 24, 93 + ph, W - 48, lh),
         (bot, 24, H - 34, W - 48, 34),
     ]:
-        c.place(x=x, y=y, width=w, height=h)
+        c.factor = scale
+        c.place(x=px(x), y=px(y), width=px(w), height=px(h))
         c.configure(cursor="")
     bot.delete("all")
     text(
@@ -1272,7 +1311,7 @@ resize_id = None
 
 def resize(e):
     global resize_id
-    if e.widget != root or (e.width, e.height) == (W, H):
+    if e.widget != root or (round(e.width / scale), round(e.height / scale), screen_scale()) == (W, H, scale):
         return
     if resize_id:
         root.after_cancel(resize_id)
@@ -1427,7 +1466,7 @@ if SELFTEST:
         report.write_text(traceback.format_exc(), encoding="utf-8")
         sys.exit(1)
     sys.exit(0)
-panel = Overlay(root, toggle, switch_panel)
+panel = Overlay(root, toggle, switch_panel, scale)
 header()
 paint_panel()
 follow_game()

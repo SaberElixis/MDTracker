@@ -11,5 +11,5 @@
 
 在应用内点击「数据目录」，可在 licenses 子目录中查看随本版本分发的声明。要替换 MaaFramework，可以在源码构建环境中替换该包或 maa/bin 下的兼容 DLL，再执行 python build.py 重新打包。应用未限制对这些库的修改或为调试相关修改而进行的逆向工程。
 
-应用图标使用「元素－英雄 闪耀新宇翼人」卡图，仅缩放及转换格式。[角色资料](https://www.db.yugioh-card.com/yugiohdb/card_search.action?cid=17443&ope=2&request_locale=cn) · [图像来源](https://www.zerochan.net/3777385)。角色与原始美术的权利归相应权利人。
+应用图标使用「元素－英雄 闪耀新宇翼人」卡图，保留原画并进行缩放、圆角裁切及格式转换。[角色资料](https://www.db.yugioh-card.com/yugiohdb/card_search.action?cid=17443&ope=2&request_locale=cn) · [图像来源](https://www.zerochan.net/3777385)。角色与原始美术的权利归相应权利人。
 
