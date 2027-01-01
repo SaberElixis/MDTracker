@@ -1,14 +1,15 @@
-## 游戏王大师决斗统计助手 v0.3.6 · Windows x64
+## 游戏王大师决斗统计助手 v0.3.7 · Windows x64
 
-- 改用浅色主界面、蓝色主按钮、圆角应用图标和新的数据图表，更新了中英文弹窗和安装向导。
-- 按 Windows 显示缩放绘制文字、图标和点击区域，改善 125% 等缩放下的文字清晰度。
-- 悬浮框在游戏回到前台时重新定位并恢复置顶，拖动后跟随游戏窗口移动。切换到其他应用时自动隐藏，独占全屏可能遮挡悬浮框。
-- 识别仍默认关闭，数据库、历史战绩、语言设置和常规截图频率保持不变。
+- 本次合并发布 v0.3.6 的浅色界面、高 DPI 文字和圆角图标。切回游戏时会重新检查悬浮框位置和置顶状态。
+- 悬浮框默认收成半透明细条，优先利用游戏窗口外的空白空间。鼠标靠近时隐去，点击穿透。按住 **Alt** 展开统计、操作或拖动，松开收起。
+- 开局前自动区分标准排名、活动比赛、休闲比赛。请在进入匹配前开启识别，让助手看到模式详情页。
+- 对局记录增加模式列，支持与日期组合筛选，概览和最近 10 局同步更新。CSV 全量导出新增模式列。旧战绩和证据不足的对局保留为未分类。
+- 模式识别复用已截取的游戏画面，不增加截图频率。短暂过场、新活动名称或跳过匹配页可能影响识别。
 
-退出旧版后，选择 **MDTracker-Setup-v0.3.6-x64.exe** 安装，或运行 **MDTracker-Portable-v0.3.6-x64.exe**。文件未签名，可通过 **SHA256SUMS.txt** 核对校验值。
+请先退出旧版。选择 **MDTracker-Setup-v0.3.7-x64.exe** 安装或直接运行 **MDTracker-Portable-v0.3.7-x64.exe**。两者共用本地战绩和语言设置，文件未签名。校验值见 **SHA256SUMS.txt**。
 
-## Master Duel Tracker v0.3.6 · Windows x64
+## Master Duel Tracker v0.3.7 · Windows x64
 
-This release introduces a light dashboard, rounded icons and native text at the Windows display scale. The overlay restores its position and topmost state when you switch back to the game. It follows the game window after dragging and hides when the game loses focus. Exclusive fullscreen may obscure the overlay.
+This release includes the light dashboard, DPI-aware text, rounded icons and overlay positioning fixes from v0.3.6. The compact overlay hides near the pointer and lets clicks through. Hold **Alt** to see details or drag it. Start tracking in the lobby to identify Ranked, Event and Casual matches. Use **Mode ▾** to filter history and the overview. CSV adds a mode column. Existing records and duels without clear lobby evidence stay unclassified.
 
-Close the previous version before starting the installer or portable executable. Both use your existing history and language preference. Tracking starts off. The builds are unsigned. Verify downloads against **SHA256SUMS.txt**.
+Close the old version before upgrading. Both unsigned Windows x64 builds share the existing local history. Verify your download using **SHA256SUMS.txt**.

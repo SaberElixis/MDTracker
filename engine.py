@@ -227,6 +227,14 @@ class Scan:
             self.phase = "对局中" if state.started is not None else "等待匹配"
         if self.phase in ("结算完成", "开局已取消") and not banner and now - state.last_end > 3:
             self.phase = "等待匹配"
+        # Read the edge labels from the same frame, before the toss. Reuse this
+        # OCR pass below. Never delay an opening or a result for mode detection.
+        menu_read = None
+        if (not active and not coin_hint and not plausible and not state.count
+                and state.queue.due(small, now)):
+            menu_read = v.detect(frame, coin_check=False, scene=True)
+            state.queue.observe(menu_read[1], now)
+            self.checked = True
         # A held result stays latched, even when its background is animated.
         if state.latched and not vortex:
             if banner:
@@ -284,7 +292,13 @@ class Scan:
             ev = ("", "", "", v.coin_face(im))
         else:
             self.checked = True
-            ev, items = v.detect(frame, coin_check=check_coin, scene=probe)
+            if menu_read is None:
+                ev, items = v.detect(frame, coin_check=check_coin, scene=probe)
+            else:
+                ev, items = menu_read
+                if check_coin:
+                    im = frame if frame.shape[:2] == (720, 1280) else cv2.resize(frame, (1280, 720))
+                    ev = (*ev[:3], v.coin_face(im))
             if probe:
                 flow.last_probe = now
         coin, order, result, face = ev

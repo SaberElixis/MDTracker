@@ -1,13 +1,13 @@
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(0,3,6,0),prodvers=(0,3,6,0),mask=0x3f,flags=2,OS=0x40004,fileType=1,subtype=0,date=(0,0)),
+  ffi=FixedFileInfo(filevers=(0,3,7,0),prodvers=(0,3,7,0),mask=0x3f,flags=2,OS=0x40004,fileType=1,subtype=0,date=(0,0)),
   kids=[
     StringFileInfo([StringTable('080404B0', [
         StringStruct('FileDescription','游戏王大师决斗统计助手'),
-        StringStruct('FileVersion','0.3.6'),
+        StringStruct('FileVersion','0.3.7'),
         StringStruct('InternalName','游戏王大师决斗统计助手'),
         StringStruct('OriginalFilename','游戏王大师决斗统计助手.exe'),
         StringStruct('ProductName','游戏王大师决斗统计助手'),
-        StringStruct('ProductVersion','0.3.6')
+        StringStruct('ProductVersion','0.3.7')
     ])]), VarFileInfo([VarStruct('Translation',[2052,1200])])
   ]
 )

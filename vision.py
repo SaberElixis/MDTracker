@@ -1,5 +1,6 @@
 import re, ctypes
 from result import read_title
+from modes import ModeProbe
 from transitions import Transition, surrender_result
 from pathlib import Path
 import numpy as np
@@ -240,6 +241,7 @@ class Vision:
 class Round:
     def __init__(self):
         self.serial = 0
+        self.last_mode = ""
         self.clear()
         self.last_end = -100
         self.latched = False
@@ -248,6 +250,8 @@ class Round:
     def clear(self):
         self.serial += 1
         self.flow = Transition()
+        self.queue = ModeProbe()
+        self.mode = ""
         self.coin = self.order = self.face = ""
         self.count = 0
         self.started = None
@@ -262,6 +266,7 @@ class Round:
             self.absent_since = None
             if self.latched:
                 return
+            self.last_mode = self.mode if self.started is not None else self.queue.current(now)
             row = (self.coin or "未知", self.order or "未知", result)
             self.clear()
             self.latched = True
@@ -294,3 +299,4 @@ class Round:
             self.absent_since = None
             if self.started is None:
                 self.started = now
+                self.mode = self.queue.current(now)

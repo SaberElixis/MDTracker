@@ -47,7 +47,7 @@ class PanelTests(unittest.TestCase):
         self.root = tk.Tk()
         self.addCleanup(self.root.destroy)
         self.root.withdraw()
-        self.hud = Overlay(self.root, lambda: None, lambda: self.hud.show_or_hide())
+        self.hud = Overlay(self.root, lambda: None, lambda: self.hud.show_or_hide(), compact=False)
         self.hud.draw(SessionStats(total=1, first=1, wins=1, coin_wins=1, coin_total=1),
                       True, "待机", "", "")
         self.root.update()

@@ -11,7 +11,8 @@ import storage
 from display import Surface, enable_dpi, dpi_scale, fit_scale, rounded
 import i18n as ui
 from i18n import tr
-from ledger import PENDING, SessionStats
+from ledger import PENDING, SessionStats, MODE_SQL
+from modes import MODES, ModeProbe, classify
 from overlay import Overlay, rate_counts
 import logging
 from logging.handlers import RotatingFileHandler
@@ -80,6 +81,7 @@ wake = threading.Event()
 live = {
     "status": "等待游戏启动",
     "phase": "待机",
+    "duel_mode": "",
     "coin": "",
     "turn": "",
     "shots": 0,
@@ -143,11 +145,14 @@ def monitor():
                 scan = Scan()
                 prior = None
                 logger.info("reset")
-                live.update(coin="", turn="", phase="等待匹配")
+                live.update(coin="", turn="", duel_mode="", phase="等待匹配")
                 continue
             if not req:
                 if pause.is_set():
                     clicks.target = None
+                    if state and state.started is None:
+                        state.queue = ModeProbe()
+                        live["duel_mode"] = ""
                     if v:
                         v.live = None
                         if unloaded_at is None:
@@ -158,11 +163,14 @@ def monitor():
                     clicks.target = None
                     if hwnd and state is not None:
                         state.clear()
-                        live.update(coin="", turn="")
+                        live.update(coin="", turn="", duel_mode="")
                         scan = Scan()
                     hwnd = game_window()
                 if not hwnd or user.IsIconic(hwnd) or not user.IsWindowVisible(hwnd):
                     clicks.target = None
+                    if state and state.started is None:
+                        state.queue = ModeProbe()
+                        live["duel_mode"] = ""
                     if v:
                         v.live = None
                         if unloaded_at is None:
@@ -197,11 +205,12 @@ def monitor():
                 if image is None:
                     events.put(("test", "图片无法读取"))
                 else:
-                    (coin, order, result, face), items = v.detect(image)
+                    (coin, order, result, face), items = v.detect(image, scene=True)
                     events.put(
                         (
                             "test",
-                            ui.image_summary(coin or face, order, result)
+                            f"{tr('模式')}  {tr(classify(items) or '未分类')}\n"
+                            + ui.image_summary(coin or face, order, result)
                             + "  ".join(i[-1] for i in items),
                         )
                     )
@@ -247,7 +256,7 @@ def monitor():
                 logger.warning("unsettled key=%s next=%s gap=%.2f", prior[0], state.serial, scan.gap)
                 prior = None
             if row:
-                events.put(("match", (serial, *row)))
+                events.put(("match", (serial, *row, state.last_mode)))
                 prior = None
                 logger.info(
                     "settled key=%s result=%s via=%s score=%.2f",
@@ -257,11 +266,11 @@ def monitor():
                     scan.score,
                 )
             elif state.started is not None:
-                snapshot = (state.serial, state.coin, state.order)
+                snapshot = (state.serial, state.coin, state.order, PENDING, state.mode)
                 if snapshot != prior:
                     events.put(("match", snapshot))
                     prior = snapshot
-                    logger.info("opening key=%s coin=%s turn=%s", *snapshot)
+                    logger.info("opening key=%s coin=%s turn=%s mode=%s", *snapshot[:3], state.mode)
             if start - logged >= 30 or (
                 scan.score >= 0.45 and scan.checked and start - logged >= 3
             ):
@@ -278,6 +287,7 @@ def monitor():
                 phase=scan.phase,
                 coin=state.coin,
                 turn=state.order,
+                duel_mode=state.mode if state.started is not None else state.queue.current(start),
                 reads=read_base + v.calls,
             )
             # Minimum start-to-start interval plus mandatory idle time after expensive frames.
@@ -322,10 +332,10 @@ def export():
         try:
             with open(name, "w", encoding="utf-8-sig", newline="") as f:
                 w = csv.writer(f)
-                w.writerow(map(tr, ["时间", "硬币", "顺序", "结果"]))
+                w.writerow(map(tr, ["时间", "硬币", "顺序", "结果", "模式"]))
                 w.writerows(
-                    map(tr, row) for row in db.execute(
-                        "select stamp,coin,turn,outcome from matches order by id"
+                    map(tr, (*row[:4], row[4] or "未分类")) for row in db.execute(
+                        f"select stamp,coin,turn,outcome,{MODE_SQL} from matches order by id"
                     )
                 )
         except OSError as e:
@@ -561,17 +571,17 @@ def edit(k=None):
     data = (
         list(
             db.execute(
-                "select coin,turn,outcome from matches where id=?", (k,)
+                f"select coin,turn,outcome,{MODE_SQL} from matches where id=?", (k,)
             ).fetchone()
         )
         if k
-        else ["未知", "未知", "胜"]
+        else ["未知", "未知", "胜", ""]
     )
     t = tk.Toplevel(root)
     t.title(tr("修正对局" if k else "补录对局"))
     t.transient(root)
     t.configure(bg=PANEL)
-    center_dialog(t, 414, 304)
+    center_dialog(t, 414, 364)
     t.resizable(False, False)
     t.grab_set()
     c = canvas(t, PANEL)
@@ -634,12 +644,18 @@ def edit(k=None):
                 )
                 text(c, x + 46, y, val, 14, BLUE if active else LINK, True, "center")
                 hit(c, x, y - 18, 92, 36, lambda a=i, b=val: choose(a, b))
-        line(c, 24, 222, 390, 222)
+        for j, mode in enumerate((*MODES, "")):
+            x = 15 + 97 * j
+            active = data[3] == mode
+            box(c, x, 221, 92, 34, SOFT if active else DEEP, 8, BLUE if active else EDGE)
+            text(c, x + 46, 238, mode or "未分类", 13, BLUE if active else LINK, True, "center")
+            hit(c, x, 221, 92, 34, lambda v=mode: choose(3, v))
+        line(c, 24, 279, 390, 279)
         if k:
-            text(c, 26, 261, tr("删除记录"), 13, ROSE)
-            hit(c, 22, 245, 80, 32, remove)
-        button(c, 193, 244, 89, "取消", t.destroy)
-        button(c, 292, 244, 95, "保存", save, True)
+            text(c, 26, 321, tr("删除记录"), 13, ROSE)
+            hit(c, 22, 305, 80, 32, remove)
+        button(c, 193, 304, 89, "取消", t.destroy)
+        button(c, 292, 304, 95, "保存", save, True)
 
     draw()
     t.bind("<Escape>", lambda e: t.destroy())
@@ -661,7 +677,7 @@ def toggle():
 
 def paint_panel():
     if panel:
-        panel.draw(session, pause.is_set(), live["phase"], live["coin"], live["turn"])
+        panel.draw(session, pause.is_set(), live["phase"], live["coin"], live["turn"], live["duel_mode"])
 
 
 def switch_panel():
@@ -1047,7 +1063,7 @@ def telemetry():
     box(c, 18, 55, rw - 36, area - 55, DEEP, 14)
     for i, (title, val, tint) in enumerate(
         [
-            ("当前阶段", tag, col),
+            (live["duel_mode"] or "当前阶段", tag, col),
             ("硬币", live["coin"] or "—", GOLD),
             ("行动顺序", live["turn"] or "—", BLUE),
         ]
@@ -1122,6 +1138,28 @@ def row_edit(event, rows, step, width):
         edit(rows[i][0])
 
 
+mode_filter = None
+
+
+def filter_modes():
+    def select(mode):
+        global mode_filter, page
+        mode_filter, page = mode, 0
+        refresh()
+
+    if hasattr(root, "mode_menu"):
+        root.mode_menu.destroy()
+    menu = root.mode_menu = tk.Menu(root, tearoff=False, font=("Microsoft YaHei UI", -px(14)))
+    for mode in (None, *MODES, ""):
+        label = "全部模式" if mode is None else mode or "未分类"
+        menu.add_command(label=("✓ " if mode == mode_filter else "   ") + tr(label),
+                         command=lambda m=mode: select(m))
+    try:
+        menu.tk_popup(*root.winfo_pointerxy())
+    finally:
+        menu.grab_release()
+
+
 def history():
     c = log
     c.delete("all")
@@ -1138,12 +1176,14 @@ def history():
     ):
         button(c, width - 421 + i * 101, 14, 94, label, fn, h=34,
                symbol="plus" if i == 3 else None, accent=i == 3)
-    anchors = [0.025, 0.28, 0.47, 0.665, 0.845]
+    anchors = [0.025, 0.245, 0.415, 0.548, 0.695, 0.845]
     box(c, 14, 59, width - 28, 32, "#edf4ff", 9)
-    for f, s in zip(anchors, ["对局时间", "硬币", "行动顺序", "结果", "操作"]):
-        text(c, width * f + 6, 75, s, 14, MUTED, True)
+    mode_label = "模式" if mode_filter is None else mode_filter or "未分类"
+    for f, s in zip(anchors, ["对局时间", tr(mode_label) + " ▾", "硬币", "行动顺序", "结果", "操作"]):
+        text(c, width * f + 6, 75, s, 14, BLUE if f == anchors[1] else MUTED, True)
+    hit(c, width * anchors[1], 59, width * 0.16, 32, filter_modes)
     rows = db.execute(
-        "select * from matches " + where + " order by stamp desc, id desc limit ? offset ?",
+        f"select matches.*,{MODE_SQL} from matches " + where + " order by stamp desc, id desc limit ? offset ?",
         (*args, limit, page * limit),
     ).fetchall()
     step = (lh - 139) / limit
@@ -1152,22 +1192,23 @@ def history():
         c.row_bind = c.bind(
             "<Double-Button-1>", lambda event: row_edit(event, c.rows, c.step, c.width)
         )
-    for i, (k, stamp, coin, order, result) in enumerate(rows):
+    for i, (k, stamp, coin, order, result, mode) in enumerate(rows):
         y = 91 + step * (i + 0.5)
         if i:
             line(c, 22, y - step / 2, width - 22, y - step / 2, "#e6eef8")
         text(c, width * 0.025 + 6, y, stamp, 15, LINK, latin=True)
-        dot(c, width * 0.28 + 10, y, 4, GOLD if coin == "赢" else DIM)
-        text(c, width * 0.28 + 24, y, coin, 15, LINK)
+        text(c, width * anchors[1] + 6, y, mode or "—", 14, LINK if mode else DIM)
+        dot(c, width * anchors[2] + 10, y, 4, GOLD if coin == "赢" else DIM)
+        text(c, width * anchors[2] + 24, y, coin, 15, LINK)
         text(
             c,
-            width * 0.47 + 6,
+            width * anchors[3] + 6,
             y,
             order,
             15,
             BLUE if order == "先手" else VIOLET if order == "后手" else DIM,
         )
-        x = width * 0.665 + 6
+        x = width * anchors[4] + 6
         box(
             c, x, y - 12, 76, 24, {"胜": WIN_BG, "负": LOSS_BG, PENDING: "#fff2d3"}.get(result, BAR), 12
         )
@@ -1252,6 +1293,9 @@ def refresh():
     global summary, where, args, page, today, recent
     today = date.today()
     where, args = scope.sql(today)
+    if mode_filter is not None:
+        where += (" and " if where else "where ") + MODE_SQL + "=?"
+        args = (*args, mode_filter)
     global session
     session = ledger.session()
     paint_panel()
@@ -1296,8 +1340,8 @@ def layout():
         16,
         "v"
         + VERSION
-        + ("    ·    MaaFramework     /     Game window only     ·     No screenshots saved"
-           if ui.english else "    ·    MaaFramework     /     仅识别游戏窗口     ·     不保存截图"),
+        + ("    ·    MaaFramework     /     Game only   ·   Hold Alt for overlay"
+           if ui.english else "    ·    MaaFramework     /     仅识别游戏窗口   ·   按住 Alt 展开悬浮框"),
         12,
         DIM,
     )
@@ -1352,6 +1396,7 @@ def poll():
     if root.state() != "iconic":
         view = (
             live["status"],
+            live["duel_mode"],
             live["phase"],
             live["coin"],
             live["turn"],
@@ -1410,14 +1455,14 @@ if SELFTEST:
         vision.release()
         if not pause.is_set():
             raise RuntimeError("must be paused initially")
-        add(("赢", ""), 1)
+        add(("赢", "", PENDING, MODES[0]), 1)
         add(("赢", "后手"), 1)
         if session != SessionStats(total=1, second=1, pending=1, coin_wins=1, coin_total=1):
             raise RuntimeError("pending mismatch")
         add(("赢", "后手", "胜"), 1)
         if session != SessionStats(total=1, second=1, wins=1, coin_wins=1, coin_total=1, second_wins=1, second_settled=1):
             raise RuntimeError("session mismatch")
-        floating = Overlay(root, toggle, switch_panel)
+        floating = Overlay(root, toggle, switch_panel, compact=False)
         if floating.shown or floating.win.winfo_viewable():
             raise RuntimeError("unexpected overlay at startup")
         floating.draw(session, True, "待机", "", "")
@@ -1438,6 +1483,11 @@ if SELFTEST:
                 raise RuntimeError("English session counters missing")
         switch_language()
         floating.win.destroy()
+        strip = Overlay(root, toggle, switch_panel)
+        strip.draw(session, False, "对局中", "赢", "先手", MODES[0])
+        if not strip.compact or strip.size != strip.STRIP:
+            raise RuntimeError("Compact overlay check failed")
+        strip.win.destroy()
         change_scope(Period("昨天"))
         if summary[0] or log.rows or session.second_rate != "100.0%":
             raise RuntimeError("date filter leaked into session")
@@ -1459,6 +1509,8 @@ if SELFTEST:
                 ("赢", "后手", "胜")
             ]:
                 raise RuntimeError("SQLite check failed")
+            if check.execute(f"select {MODE_SQL} from matches").fetchone() != (MODES[0],):
+                raise RuntimeError("Mode missing after settlement or migration")
         root.destroy()
     except Exception:
         log_file = os.environ.get("MDTRACKER_SELFTEST_LOG")

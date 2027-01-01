@@ -30,7 +30,7 @@ class TrackingTests(unittest.TestCase):
         self.game.overrideredirect(True)
         self.game.geometry("900x600+70+85")
         self.root.update()
-        self.hud = Overlay(self.root, lambda: None, lambda: None, 1.25)
+        self.hud = Overlay(self.root, lambda: None, lambda: None, 1.25, compact=False)
         stub = patch("overlay.foreground_game", return_value=user.GetAncestor(self.game.winfo_id(), 2))
         self.addCleanup(stub.stop)
         self.foreground = stub.start()

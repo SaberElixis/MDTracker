@@ -51,6 +51,12 @@ def image_summary(coin, order, result):
 
 
 EN = {
+    "模式": "Mode",
+    "全部模式": "All modes",
+    "标准排名": "Ranked",
+    "活动比赛": "Event",
+    "休闲比赛": "Casual",
+    "未分类": "Unclassified",
     "游戏王大师决斗统计助手": TITLE_EN,
     "统计助手 · 本次运行": "MDTracker · Session",
     "存储设置": "Storage",
